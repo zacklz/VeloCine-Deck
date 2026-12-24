@@ -47,6 +47,7 @@ import {
   type GamepadHintItem,
 } from '../handheld';
 import { api, formatSeconds } from '../lib/api';
+import { createMpvBackend, type MpvStatsSnapshot } from '../lib/playerBackend';
 import {
   PLAYBACK_SPEED_OPTIONS,
   formatMediaSourceMeta,
@@ -195,6 +196,8 @@ export function PlayerOverlay({
   const mutedPrevVolRef = useRef<number>(1);
   const stickShuttleRef = useRef<{ active: boolean; targetSec: number } | null>(null);
   const inputMode = useInputMode();
+  const mpvBackend = useMemo(() => createMpvBackend(), []);
+  const [mpvStats, setMpvStats] = useState<MpvStatsSnapshot | null>(null);
 
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [mediaSources, setMediaSources] = useState<MediaSource[]>([]);
@@ -537,7 +540,7 @@ export function PlayerOverlay({
   // Attach media stream whenever source / mode / audio / burnSub changes
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !source) return;
+    if (!source || (!mpvBackend && !video)) return;
 
     setVideoError(null);
     setVideoErrorDetail(null);
@@ -549,6 +552,7 @@ export function PlayerOverlay({
     }
 
     const applySeekAndPlay = () => {
+      if (!video) return;
       if (seekOnReadyRef.current > 1 && Number.isFinite(seekOnReadyRef.current)) {
         try {
           video.currentTime = seekOnReadyRef.current;
@@ -564,7 +568,7 @@ export function PlayerOverlay({
       video.play().catch(() => {});
     };
 
-    if (mode === 'direct') {
+    if (mode === 'direct' && !mpvBackend && video) {
       video.removeAttribute('crossorigin');
       video.src = source.directStreamUrl;
       video.load();
@@ -576,22 +580,68 @@ export function PlayerOverlay({
     }
 
     // Clear direct src cleanly before attaching MSE / HLS
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
 
-    // HLS Compatible Modes
-    const qs = new URLSearchParams({
-      mediaSourceId: source.id,
-      mode,
+    const hlsQs = new URLSearchParams({
+      AudioCodec: 'aac',
+      AudioBitrate: '192000',
+      SegmentContainer: 'ts',
+      TranscodingMaxAudioChannels: '2',
+      VideoCodec: mode === 'remux' ? 'copy' : 'h264',
     });
+    if (mode === '1080p8m') {
+      hlsQs.set('VideoBitrate', '8000000');
+      hlsQs.set('MaxWidth', '1920');
+    } else if (mode === '1080p4m') {
+      hlsQs.set('VideoBitrate', '4000000');
+      hlsQs.set('MaxWidth', '1920');
+    } else if (mode === '720p4m') {
+      hlsQs.set('VideoBitrate', '3500000');
+      hlsQs.set('MaxWidth', '1280');
+    }
     if (selectedAudioIdx !== undefined) {
-      qs.set('audioStreamIndex', String(selectedAudioIdx));
+      hlsQs.set('AudioStreamIndex', String(selectedAudioIdx));
     }
     if (burnSubIdx !== null) {
-      qs.set('burnSubtitleIndex', String(burnSubIdx));
+      hlsQs.set('SubtitleStreamIndex', String(burnSubIdx));
+      hlsQs.set('SubtitleMethod', 'Encode');
     }
-    const hlsUrl = `/api/stream/hls/${encodeURIComponent(item.Id)}/master.m3u8?${qs}`;
+    const hlsSep = source.hlsMasterBaseUrl.includes('?') ? '&' : '?';
+    const hlsUrl = `${source.hlsMasterBaseUrl}${hlsSep}${hlsQs}`;
+
+    // Native Tauri + libmpv playback path (SteamOS / Linux VA-API hardware decoding)
+    if (mpvBackend) {
+      const targetUrl = mode === 'direct' ? source.directStreamUrl : hlsUrl;
+      const startSec = seekOnReadyRef.current > 1 ? seekOnReadyRef.current : undefined;
+      seekOnReadyRef.current = 0;
+      let cancelled = false;
+      mpvBackend
+        .load(targetUrl, startSec)
+        .then(() => {
+          if (cancelled) return;
+          setPlaying(true);
+          setBuffering(false);
+          void mpvBackend.setVolume(volumeRef.current);
+          void mpvBackend.setBrightness(brightnessRef.current);
+          void mpvBackend.setSpeed(playbackRateRef.current);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setBuffering(false);
+          setVideoError('libmpv 播放失败');
+          setVideoErrorDetail(err instanceof Error ? err.message : String(err));
+        });
+      return () => {
+        cancelled = true;
+        void mpvBackend.stop();
+      };
+    }
+
+    if (!video) return;
 
     if (Hls.isSupported()) {
       const hls = new Hls({
@@ -782,13 +832,51 @@ export function PlayerOverlay({
     return () => window.clearTimeout(timer);
   }, [nextCountdown, nextEpisode, onSelectEpisode]);
 
+  // Poll libmpv telemetry when running inside Tauri native shell
+  useEffect(() => {
+    if (!mpvBackend) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const stats = await mpvBackend.getStats();
+        if (!active || !stats) return;
+        setMpvStats(stats);
+        if (Number.isFinite(stats.position_sec)) setCurrentTime(stats.position_sec);
+        if (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) {
+          setDuration(stats.duration_sec);
+        }
+        setPlaying(!stats.paused);
+        setBuffering(false);
+      } catch {
+        // ignore transient IPC polling errors
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [mpvBackend]);
+
+  // Sync subtitle delay to libmpv in native mode
+  useEffect(() => {
+    if (!mpvBackend) return;
+    void mpvBackend.setSubDelay(subOffsetSec);
+  }, [mpvBackend, subOffsetSec]);
+
   const togglePlay = useCallback(() => {
+    if (mpvBackend) {
+      const nextPaused = playing;
+      void mpvBackend.setPaused(nextPaused);
+      setPlaying(!nextPaused);
+      bumpHudActivity();
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) v.play().catch(() => {});
     else v.pause();
     bumpHudActivity();
-  }, [bumpHudActivity]);
+  }, [mpvBackend, playing, bumpHudActivity]);
 
   // Auto-skip intro & trigger credits next-episode using Emby chapter markers
   useEffect(() => {
@@ -861,6 +949,15 @@ export function PlayerOverlay({
 
   const seekBy = useCallback(
     (delta: number) => {
+      if (mpvBackend) {
+        const maxDur = durationRef.current || 0;
+        const target = Math.max(0, maxDur > 0 ? Math.min(maxDur, currentTime + delta) : currentTime + delta);
+        markManualSeekInIntro(target);
+        void mpvBackend.seek(delta, false);
+        setCurrentTime(target);
+        bumpHudActivity();
+        return;
+      }
       const v = videoRef.current;
       if (!v) return;
       const maxDur = durationRef.current || v.duration || 0;
@@ -870,38 +967,53 @@ export function PlayerOverlay({
       setCurrentTime(target);
       bumpHudActivity();
     },
-    [bumpHudActivity, markManualSeekInIntro]
+    [mpvBackend, currentTime, bumpHudActivity, markManualSeekInIntro]
   );
 
-  const applyVolume = useCallback((nextVol: number, persist: boolean) => {
-    const clamped = Math.max(0, Math.min(1, nextVol));
-    setVolume(clamped);
-    volumeRef.current = clamped;
-    const v = videoRef.current;
-    if (v) {
-      v.volume = clamped;
-      if (clamped > 0 && v.muted) v.muted = false;
-    }
-    if (persist) savePlayerVolume(clamped);
-  }, []);
+  const applyVolume = useCallback(
+    (nextVol: number, persist: boolean) => {
+      const clamped = Math.max(0, Math.min(1, nextVol));
+      setVolume(clamped);
+      volumeRef.current = clamped;
+      if (mpvBackend) {
+        void mpvBackend.setVolume(clamped);
+      }
+      const v = videoRef.current;
+      if (v) {
+        v.volume = clamped;
+        if (clamped > 0 && v.muted) v.muted = false;
+      }
+      if (persist) savePlayerVolume(clamped);
+    },
+    [mpvBackend]
+  );
 
-  const applyBrightness = useCallback((nextBright: number, persist: boolean) => {
-    const clamped = Math.max(0.2, Math.min(1, nextBright));
-    setBrightness(clamped);
-    brightnessRef.current = clamped;
-    if (persist) savePlayerBrightness(clamped);
-  }, []);
+  const applyBrightness = useCallback(
+    (nextBright: number, persist: boolean) => {
+      const clamped = Math.max(0.2, Math.min(1, nextBright));
+      setBrightness(clamped);
+      brightnessRef.current = clamped;
+      if (mpvBackend) {
+        void mpvBackend.setBrightness(clamped);
+      }
+      if (persist) savePlayerBrightness(clamped);
+    },
+    [mpvBackend]
+  );
 
   const endSpeedBoost = useCallback(() => {
     if (!isSpeedBoostingRef.current) return;
     isSpeedBoostingRef.current = false;
     currentBoostRateRef.current = null;
     setSpeedBoostRate(null);
+    if (mpvBackend) {
+      void mpvBackend.setSpeed(playbackRateRef.current);
+    }
     if (videoRef.current) {
       videoRef.current.playbackRate = playbackRateRef.current;
     }
     clearOsd();
-  }, [clearOsd]);
+  }, [mpvBackend, clearOsd]);
 
   const switchModePreserveTime = (nextMode: PlayerMode, burnSub: number | null = null) => {
     const v = videoRef.current;
@@ -1027,6 +1139,9 @@ export function PlayerOverlay({
       setPlaybackRate(next);
       playbackRateRef.current = next;
       savePlaybackRate(next);
+      if (mpvBackend && !isSpeedBoostingRef.current) {
+        void mpvBackend.setSpeed(next);
+      }
       if (videoRef.current && !isSpeedBoostingRef.current) {
         videoRef.current.playbackRate = next;
       }
@@ -1035,7 +1150,7 @@ export function PlayerOverlay({
       flashOsd({ kind: 'tap', label: `倍速 ${next}x`, subLabel: '已记忆', icon: 'speed' }, 1200);
       updateDanmuPrefQuick({ defaultPlaybackRate: next });
     },
-    [bumpHudActivity, flashOsd, updateDanmuPrefQuick]
+    [mpvBackend, bumpHudActivity, flashOsd, updateDanmuPrefQuick]
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -1944,9 +2059,12 @@ export function PlayerOverlay({
           bumpHudActivity();
         }
       }}
-      className="fixed inset-0 z-40 flex h-dvh w-dvw flex-col bg-black select-none"
+      className={`fixed inset-0 z-40 flex h-dvh w-dvw flex-col select-none ${
+        mpvBackend ? 'bg-transparent' : 'bg-black'
+      }`}
     >
-      {/* Video Element (z-0, non-interactive so native video never hijacks car-screen taps) */}
+      {/* Video Element (z-0, non-interactive; hidden when native libmpv renders underneath) */}
+      {!mpvBackend && (
       <video
         ref={videoRef}
         playsInline
@@ -2008,6 +2126,7 @@ export function PlayerOverlay({
         }}
         className="pointer-events-none z-0 h-full w-full bg-black object-contain"
       />
+      )}
 
       {/* Canvas Danmu Overlay (z-10) */}
       <DanmuOverlay
@@ -2343,8 +2462,19 @@ export function PlayerOverlay({
               {source?.audioStreams.find((a) => a.index === selectedAudioIdx)?.codec?.toUpperCase() || '?'}
             </div>
             <div>
-              实际渲染: {videoStats?.width || 0}×{videoStats?.height || 0}
+              实际渲染: {mpvStats ? `${mpvStats.width}×${mpvStats.height}` : `${videoStats?.width || 0}×${videoStats?.height || 0}`}
             </div>
+            {mpvStats && (
+              <>
+                <div>硬解引擎: libmpv ({mpvStats.hwdec_current || '软解'})</div>
+                <div>
+                  解码/帧率: {mpvStats.video_codec || '?'} · {mpvStats.fps.toFixed(1)} fps
+                </div>
+                <div>
+                  实时码率: {(mpvStats.bitrate / 1_000_000).toFixed(2)} Mbps
+                </div>
+              </>
+            )}
             <div>前向缓冲: {videoStats?.bufferedAhead || '0.0'} s</div>
             <div>
               掉帧统计: {videoStats?.dropped ?? 0} / {videoStats?.total ?? 0}
