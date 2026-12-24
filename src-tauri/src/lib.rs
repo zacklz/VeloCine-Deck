@@ -97,7 +97,7 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     // Capture X11 window ID once realized (and immediately if already realized)
     let app_handle = app.handle().clone();
     mpv_area.connect_realize(move |w| {
-        if let Some(xid) = unsafe { get_gtk_window_xid(w) } {
+        if let Some(xid) = unsafe { get_gtk_window_xid(w.upcast_ref::<gtk::Widget>()) } {
             let st = app_handle.state::<MpvState>();
             if let Ok(mut wid_guard) = st.wid.lock() {
                 *wid_guard = Some(xid);
