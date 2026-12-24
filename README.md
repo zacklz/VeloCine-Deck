@@ -33,7 +33,7 @@
 1. 从 [Releases](https://github.com/zacklz/VeloCine-Deck/releases) 下载最新 `.AppImage`。
 2. 桌面模式下赋予执行权限（右键属性勾选「允许作为程序执行」，或运行 `chmod +x VeloCine-Deck*.AppImage`）。
 3. 在 Steam 左下角「添加游戏 → 添加非 Steam 游戏」选中该文件。
-4. 控制器模板选 **`Gamepad with Joystick Trackpad`**。
+4. 控制器模板选 **`Gamepad`**（标准手柄模板；无触控板掌机推荐此项，如需模拟鼠标可改为摇杆鼠标模板）。
 5. 切回游戏模式启动。
 
 > 若部分驱动或 Gamescope 下黑屏，可在 Steam 启动选项里加：

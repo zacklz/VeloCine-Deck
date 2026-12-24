@@ -81,6 +81,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     if (serverUrl.trim()) {
       void probeServer(serverUrl);
     }
+    const t = window.setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>('input[data-autofocus="true"]');
+      el?.focus({ preventScroll: true });
+    }, 120);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
