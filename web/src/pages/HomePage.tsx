@@ -151,7 +151,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
               }
             }
           }}
-          className="relative h-[300px] w-full overflow-hidden bg-slate-950 sm:h-[360px] md:h-[400px]"
+          className="relative h-[340px] w-full overflow-hidden bg-slate-950 sm:h-[420px] md:h-[clamp(480px,54vh,620px)]"
         >
           <SmartImage
             key={activeHero.Id}
@@ -178,7 +178,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                 : null,
             ]}
             alt={activeHero.Name}
-            className="absolute inset-0 h-full w-full object-cover object-top transition duration-700"
+            className="absolute inset-0 h-full w-full object-cover object-[50%_22%] transition duration-700"
             fallback={
               <div className="absolute inset-0 bg-gradient-to-br from-sky-950/40 via-slate-950 to-slate-950" />
             }
@@ -189,8 +189,8 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
           <div className="absolute inset-0 bg-gradient-to-t from-[#090d16] via-[#090d16]/25 to-black/30" />
 
           {/* Hero Content */}
-          <div className="relative z-10 mx-auto flex h-full max-w-[1600px] flex-col justify-end px-4 pb-6 md:px-8 md:pb-12">
-            <div className="max-w-2xl space-y-2.5 sm:space-y-3.5">
+          <div className="relative z-10 mx-auto flex h-full max-w-[1800px] flex-col justify-end px-4 pt-20 pb-6 md:px-8 md:pt-24 md:pb-10">
+            <div className="max-w-2xl space-y-2.5 sm:space-y-3">
               {heroHasLogo ? (
                 <img
                   src={getEmbyImageUrl(activeHero.Id, 'Logo', 640, activeHero.ImageTags?.Logo)}
@@ -198,7 +198,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                   onError={() =>
                     setLogoFailedIds((prev) => ({ ...prev, [activeHero.Id]: true }))
                   }
-                  className="max-h-16 w-auto max-w-[230px] object-contain drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] sm:max-h-20 sm:max-w-[280px] md:max-h-28 md:max-w-[380px]"
+                  className="max-h-14 w-auto max-w-[220px] object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] sm:max-h-18 sm:max-w-[260px] md:max-h-24 md:max-w-[340px]"
                 />
               ) : (
                 <h1 className="text-2xl font-extrabold tracking-tight text-white drop-shadow-lg sm:text-3xl md:text-5xl">
