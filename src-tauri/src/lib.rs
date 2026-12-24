@@ -106,7 +106,7 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
                 if let Some(mpv) = mpv_guard.as_ref() {
                     let _ = mpv.set_property("wid", xid);
                 }
-            }
+            };
         }
     });
 
