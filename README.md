@@ -3,42 +3,45 @@
 </p>
 
 <p align="center">
-  <strong>Deck</strong> · Steam Deck / SteamOS / Linux 掌机与游戏主机版
+  <strong>简体中文</strong> | <a href="./README_EN.md">English</a>
 </p>
 
 <p align="center">
-  专为 <strong>Steam Deck 及安装 SteamOS / Linux 的掌机与游戏主机</strong>打造的独立 Emby 客户端。<br />
-  直连 Emby 服务器（可选填弹幕 API），全程手柄盲操，底层基于 <strong>Tauri v2 + libmpv</strong>。
+  给 Steam Deck 及 SteamOS / Linux 掌机用的独立 Emby 客户端。直连 Emby，全程手柄操作，内置 libmpv 硬解。
 </p>
 
 ---
 
-## 核心特性
+## 功能
 
-- **直连 Emby，零服务端依赖**：填写 Emby 服务器地址和账号即可使用，可选填兼容 `danmu_api` / 弹弹play v2 的弹幕接口。
-- **完整 16 键手柄盲操（Xbox / SteamOS 布局）**：
-  - 浏览态：十字键/左摇杆 2D 空间焦点导航、右摇杆平滑滚动、`A` 确认/播放、`B` 逐层返回、`LB/RB` 切轮播/翻页/切季、`X` 收藏/排序/刷新、`Y` 搜索、`Menu` 设置、`View` 自检/回首页、`L3` 置顶、`R3` 刷新。
-  - 纯净观影态：`A` 播停、`B` 短按二次确认退出/长按直接退、十字键 `±10s` / 音量 `±5%`、`LB/RB` `±30s`、左摇杆飞梭预览进度、右摇杆画面软件亮度（`20%–100%`）、`LT/RT` 短按升降倍速/长按 `RT` 临时加速/长按 `LT` 复位 `1.0x`、`X` 弹幕开关/长按抽屉、`Y` 智能主动作（跳过片头/撤销/下一集/选集或字幕）、`View` 音轨/长按诊断、`Menu` 呼出 HUD、`L3` 静音、`R3` 诊断浮窗。
-  - 抽屉 Focus Trap：`LB/RB` 直接在可用抽屉间左右切换，十字键 `←/→` 微调滑块数值。
-- **双态自动切换**：检测到手柄自动亮起高对比焦点框与底部键位提示栏；鼠标或触屏操作自动隐藏。
-- **SteamOS 硬件解码架构**：`src-tauri/` 集成 `libmpv`（默认 `hwdec=auto-safe` / `vo=gpu-next`），通过 Ubuntu 22.04 CI 打包为独立 `.AppImage`。
+- **直连 Emby**：填服务器地址和账号就能用，不需要额外搭后端；可选填弹幕接口（兼容 `danmu_api` / 弹弹play v2）。
+- **手柄操作**：接手柄自动显示焦点框和底部按键提示，切回鼠标或触屏自动隐藏。
+- **硬解播放**：基于 Tauri v2 + `libmpv`，打成单个 `.AppImage`，放进 Steam 游戏模式就能播。
+- **完整观影功能**：弹幕、字幕、跳过片头片尾、进度同步、倍速、软件亮度调节。
+
+### 常用键位（Xbox / SteamOS）
+
+| 场景 | 按键 |
+|---|---|
+| **浏览** | 十字键 / 左摇杆选片 · 右摇杆滚动 · `A` 确认 · `B` 返回 · `LB/RB` 切轮播/季/翻页 · `X` 收藏/排序 · `Y` 搜索 · `Menu` 设置 |
+| **播放** | `A` 播停 · `B` 退出（短按确认 / 长按直退） · `←/→` ±10s · `LB/RB` ±30s · `↑/↓` 音量 · `LT/RT` 倍速 · `X` 弹幕 · `Y` 跳片头/下一集/字幕 · `View` 音轨 |
 
 ---
 
-## SteamOS 安装与使用（GitHub Releases）
+## 安装
 
-1. 从 [Releases](https://github.com/ZACKLZ/VeloCine-Deck/releases) 下载最新 `.AppImage` 文件。
-2. 在 SteamOS 桌面模式右键文件 → 属性 → 权限 → 勾选「允许作为程序执行」（或终端执行 `chmod +x VeloCine-Deck*.AppImage`）。
-3. 打开 Steam → 左下角「添加游戏」→「添加非 Steam 游戏」→ 选中该 `.AppImage`。
-4. 控制器模板推荐选择 **`Gamepad with Joystick Trackpad`**。
-5. 切回游戏模式启动即可全程手柄观影。
+1. 从 [Releases](https://github.com/zacklz/VeloCine-Deck/releases) 下载最新 `.AppImage`。
+2. 桌面模式下赋予执行权限（右键属性勾选「允许作为程序执行」，或运行 `chmod +x VeloCine-Deck*.AppImage`）。
+3. 在 Steam 左下角「添加游戏 → 添加非 Steam 游戏」选中该文件。
+4. 控制器模板选 **`Gamepad with Joystick Trackpad`**。
+5. 切回游戏模式启动。
 
-> 若在部分驱动/Gamescope 组合下出现 WebView 黑屏，可在 Steam 启动选项中加入：
+> 若部分驱动或 Gamescope 下黑屏，可在 Steam 启动选项里加：
 > `WEBKIT_DISABLE_DMABUF_RENDERER=1 %command%`
 
 ---
 
-## 本地开发
+## 开发
 
 ```bash
 cd web
@@ -46,12 +49,14 @@ npm install
 npm run dev
 ```
 
-类型检查与前端构建：
+检查与构建：
 
 ```bash
 npm --prefix web run typecheck
 npm --prefix web run build
 ```
+
+---
 
 ## License
 
