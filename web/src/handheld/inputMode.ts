@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { isTauriRuntime } from '../lib/playerBackend';
 import type { InputMode } from './types';
 
-let currentMode: InputMode = 'pointer';
+let currentMode: InputMode = isTauriRuntime() ? 'gamepad' : 'pointer';
 const listeners = new Set<(mode: InputMode) => void>();
 let initialized = false;
 let lastPointerX: number | null = null;

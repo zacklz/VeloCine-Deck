@@ -117,12 +117,18 @@
 }
 
 /* Handheld / Gamepad high-contrast focus ring (only active in gamepad mode) */
+/* Always show a clear focus ring on handheld/keyboard navigation */
 html[data-input-mode="gamepad"] button:focus,
 html[data-input-mode="gamepad"] a:focus,
 html[data-input-mode="gamepad"] input:focus,
 html[data-input-mode="gamepad"] select:focus,
 html[data-input-mode="gamepad"] textarea:focus,
-html[data-input-mode="gamepad"] [tabindex]:focus {
+html[data-input-mode="gamepad"] [tabindex]:focus,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid #38bdf8 !important;
   outline-offset: 3px;
   box-shadow:
