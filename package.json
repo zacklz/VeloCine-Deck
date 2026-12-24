@@ -1,6 +1,6 @@
 {
   "name": "velocine-deck",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "description": "Standalone SteamOS / Linux handheld Emby client powered by Tauri v2 + libmpv",
   "scripts": {

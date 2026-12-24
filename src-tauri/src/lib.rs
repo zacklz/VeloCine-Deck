@@ -71,9 +71,13 @@ impl MpvHandle {
         if let Some(xid) = wid {
             let _ = handle.set_prop("wid", &xid.to_string());
         }
+        let vo = std::env::var("VC_MPV_VO").unwrap_or_else(|_| "gpu".into());
+        let gpu_ctx = std::env::var("VC_MPV_GPU_CONTEXT").unwrap_or_else(|_| "x11egl,auto".into());
         let _ = handle.set_prop("hwdec", "auto-safe");
-        let _ = handle.set_prop("vo", "gpu");
-        let _ = handle.set_prop("gpu-context", "x11egl,auto");
+        let _ = handle.set_prop("vo", &vo);
+        if vo == "gpu" || vo == "gpu-next" {
+            let _ = handle.set_prop("gpu-context", &gpu_ctx);
+        }
         let _ = handle.set_prop("keep-open", "yes");
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
@@ -258,12 +262,8 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     mpv_area.set_hexpand(true);
     mpv_area.set_vexpand(true);
     mpv_area.set_can_focus(false);
+    // Let libmpv own the X11 child window directly; do NOT paint opaque black in connect_draw.
     mpv_area.set_app_paintable(true);
-    mpv_area.connect_draw(|_, cr| {
-        cr.set_source_rgb(0.0, 0.0, 0.0);
-        let _ = cr.paint();
-        glib::Propagation::Stop
-    });
     mpv_area.show();
 
     let children = vbox.children();

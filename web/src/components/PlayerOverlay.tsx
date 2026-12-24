@@ -187,6 +187,7 @@ export function PlayerOverlay({
   const seekOnReadyRef = useRef<number>(startTicks > 0 ? startTicks / 10_000_000 : 0);
   const gestureRef = useRef<GestureState | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTouchAtRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const osdTimerRef = useRef<number | null>(null);
@@ -1503,6 +1504,7 @@ export function PlayerOverlay({
     }
 
     lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+    lastTouchAtRef.current = now;
     if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
     tapTimerRef.current = window.setTimeout(() => {
       tapTimerRef.current = null;
@@ -2102,6 +2104,7 @@ export function PlayerOverlay({
     <div
       ref={containerRef}
       onPointerMove={(e) => {
+        if (Date.now() - lastTouchAtRef.current < 600) return;
         if (e.pointerType === 'mouse' && (Math.abs(e.movementX) > 2 || Math.abs(e.movementY) > 2)) {
           setShowHud(true);
           bumpHudActivity();

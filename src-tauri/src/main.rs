@@ -29,9 +29,10 @@ fn main() {
             std::env::set_var("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
         }
 
-        // Mitigate WebKitGTK DMA-BUF renderer black-screens & input focus crashes on Gamescope/SteamOS.
+        // Allow overriding WebKitGTK DMA-BUF renderer via env; SteamOS/Gamescope needs DMA-BUF enabled (0)
+        // so transparent WebView alpha cleanly punches through to the embedded libmpv X11 surface.
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "0");
         }
 
         // Point bundled libva inside the AppImage to SteamOS/Arch system DRI drivers for AMD/Intel VA-API hwdec.
