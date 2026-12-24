@@ -54,6 +54,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const probeServer = async (targetUrl: string) => {
     const cleanTarget = targetUrl.trim();
@@ -104,7 +105,9 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     setError(null);
     try {
       const res = await api.login(username.trim(), password, serverUrl.trim());
+      if (res.user.serverUrl || serverUrl.trim()) {
       setRecentServers(saveRecentServer(res.user.serverUrl || serverUrl.trim()));
+    }
       onSuccess(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败，请检查地址与账号密码');
@@ -114,12 +117,21 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   };
 
   return (
-    <div className="safe-top safe-bottom relative flex min-h-dvh w-full items-center justify-center overflow-hidden bg-[#090d16] px-8 py-10 md:px-14">
-      {/* Ambient cinema background */}
-      <div className="pointer-events-none absolute -top-48 left-1/2 h-[560px] w-[1100px] -translate-x-1/2 rounded-full bg-gradient-to-r from-amber-500/14 via-sky-500/16 to-cyan-500/12 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-44 right-1/4 h-96 w-[760px] rounded-full bg-sky-600/12 blur-3xl" />
+    <div
+      className={`safe-top safe-bottom relative flex min-h-dvh w-full justify-center overflow-hidden bg-[#090d16] px-8 transition-all duration-200 md:px-14 ${
+        keyboardOpen ? 'items-start pt-6 pb-[46vh] md:pt-8' : 'items-center py-10'
+      }`}
+    >
+      {/* Lightweight ambient gradient background (no heavy blur-3xl for instant WebKitGTK typing) */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 65% 45% at 50% 0%, rgba(56,189,248,0.16), rgba(245,158,11,0.08) 45%, transparent 75%), radial-gradient(ellipse 50% 40% at 80% 100%, rgba(14,165,233,0.12), transparent 70%)',
+        }}
+      />
 
-      <div className="relative grid w-full max-w-6xl grid-cols-1 items-center gap-10 rounded-[2rem] border border-white/12 bg-[#0f172a]/85 p-8 shadow-2xl backdrop-blur-2xl md:grid-cols-12 md:gap-14 md:p-14">
+      <div className="relative grid w-full max-w-6xl grid-cols-1 items-center gap-8 rounded-[2rem] border border-white/12 bg-[#0f172a]/96 p-7 shadow-2xl md:grid-cols-12 md:gap-12 md:p-11">
         {/* Left brand panel */}
         <div className="flex flex-col items-center text-center md:col-span-5 md:items-start md:text-left">
           <h1 className="sr-only">VeloCine Deck</h1>
@@ -180,7 +192,12 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 spellCheck={false}
                 data-autofocus="true"
                 value={serverUrl}
-                onClick={() => void openSteamKeyboard()}
+                onFocus={() => setKeyboardOpen(true)}
+                onBlur={() => setKeyboardOpen(false)}
+                onClick={() => {
+                  setKeyboardOpen(true);
+                  void openSteamKeyboard();
+                }}
                 onChange={(e) => {
                   setServerUrl(e.target.value);
                   setServerOk(null);
@@ -248,7 +265,12 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                   autoComplete="off"
                   autoCapitalize="none"
                   value={username}
-                  onClick={() => void openSteamKeyboard()}
+                  onFocus={() => setKeyboardOpen(true)}
+                  onBlur={() => setKeyboardOpen(false)}
+                  onClick={() => {
+                    setKeyboardOpen(true);
+                    void openSteamKeyboard();
+                  }}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="输入用户名"
                   className="h-14 w-full rounded-2xl border border-white/15 bg-white/6 pl-12 pr-4 text-base text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:bg-white/12 focus:ring-2 focus:ring-sky-400/40 md:h-16 md:text-lg"
@@ -266,7 +288,12 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                   type="password"
                   autoComplete="off"
                   value={password}
-                  onClick={() => void openSteamKeyboard()}
+                  onFocus={() => setKeyboardOpen(true)}
+                  onBlur={() => setKeyboardOpen(false)}
+                  onClick={() => {
+                    setKeyboardOpen(true);
+                    void openSteamKeyboard();
+                  }}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="无密码可留空"
                   className="h-14 w-full rounded-2xl border border-white/15 bg-white/6 pl-12 pr-4 text-base text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:bg-white/12 focus:ring-2 focus:ring-sky-400/40 md:h-16 md:text-lg"
