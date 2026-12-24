@@ -14,7 +14,7 @@
 
 ## Features
 
-- **Direct Emby**: Enter your server URL and login—no companion backend needed. Optional danmaku API (`danmu_api` / Dandanplay v2).
+- **Direct Emby**: Enter your server URL and login; danmaku API (`danmu_api` / Dandanplay v2) is optional.
 - **Gamepad-first**: Shows focus outlines and bottom key hints when using a controller; hides them automatically on mouse or touch.
 - **Hardware decoding**: Built with Tauri v2 + `libmpv`, shipped as a single `.AppImage` ready for Steam Game Mode.
 - **Playback extras**: Danmaku, subtitles, intro/credits skip, progress sync, speed control, and software brightness.
