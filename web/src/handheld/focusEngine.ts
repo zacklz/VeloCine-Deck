@@ -1,3 +1,5 @@
+import { openSteamKeyboard } from '../lib/playerBackend';
+
 export type FocusDirection = 'up' | 'down' | 'left' | 'right';
 
 const FOCUSABLE_SELECTOR = [
@@ -189,16 +191,19 @@ export function activateFocusedElement(): boolean {
     active.click();
     return true;
   }
-  if (tag === 'input') {
-    const input = active as HTMLInputElement;
-    if (input.type === 'range') {
-      return false;
+  if (tag === 'input' || tag === 'textarea') {
+    if (tag === 'input') {
+      const input = active as HTMLInputElement;
+      if (input.type === 'range') {
+        return false;
+      }
+      if (input.type === 'checkbox' || input.type === 'radio') {
+        input.click();
+        return true;
+      }
     }
-    if (input.type === 'checkbox' || input.type === 'radio') {
-      input.click();
-      return true;
-    }
-    input.focus();
+    active.focus({ preventScroll: true });
+    void openSteamKeyboard();
     return true;
   }
   active.click();

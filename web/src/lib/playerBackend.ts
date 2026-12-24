@@ -50,6 +50,12 @@ export async function openSteamKeyboard(): Promise<void> {
   await invoke('open_steam_keyboard').catch(() => {});
 }
 
+export async function closeSteamKeyboard(): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  await invoke('close_steam_keyboard').catch(() => {});
+}
+
 export function createMpvBackend(): IPlayerBackend | null {
   const invoke = getTauriInvoke();
   if (!invoke) return null;

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Keyboard, Loader2, Lock, Server, User, X } from 'lucide-react';
+import { Loader2, Lock, Server, User, X } from 'lucide-react';
 import { api } from '../lib/api';
-import { isTauriRuntime, openSteamKeyboard } from '../lib/playerBackend';
+import { openSteamKeyboard } from '../lib/playerBackend';
 import type { AuthUser } from '../types';
 
 interface LoginPageProps {
@@ -54,7 +54,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inTauri = isTauriRuntime();
 
   const probeServer = async (targetUrl: string) => {
     const cleanTarget = targetUrl.trim();
@@ -141,18 +140,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               摇杆 / D-Pad 切换
             </span>
             <span className="rounded-xl border border-white/12 bg-white/6 px-3 py-1.5 text-xs font-medium text-slate-300 md:text-sm">
-              A 确认
+              A 呼出键盘 / 确认
             </span>
-            {inTauri && (
-              <button
-                type="button"
-                onClick={() => void openSteamKeyboard()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 md:text-sm"
-              >
-                <Keyboard className="h-4 w-4" />
-                <span>呼出键盘</span>
-              </button>
-            )}
+            <span className="rounded-xl border border-white/12 bg-white/6 px-3 py-1.5 text-xs font-medium text-slate-300 md:text-sm">
+              B 收起键盘
+            </span>
           </div>
         </div>
 
@@ -188,6 +180,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 spellCheck={false}
                 data-autofocus="true"
                 value={serverUrl}
+                onClick={() => void openSteamKeyboard()}
                 onChange={(e) => {
                   setServerUrl(e.target.value);
                   setServerOk(null);
@@ -255,6 +248,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                   autoComplete="off"
                   autoCapitalize="none"
                   value={username}
+                  onClick={() => void openSteamKeyboard()}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="输入用户名"
                   className="h-14 w-full rounded-2xl border border-white/15 bg-white/6 pl-12 pr-4 text-base text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:bg-white/12 focus:ring-2 focus:ring-sky-400/40 md:h-16 md:text-lg"
@@ -272,6 +266,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                   type="password"
                   autoComplete="off"
                   value={password}
+                  onClick={() => void openSteamKeyboard()}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="无密码可留空"
                   className="h-14 w-full rounded-2xl border border-white/15 bg-white/6 pl-12 pr-4 text-base text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:bg-white/12 focus:ring-2 focus:ring-sky-400/40 md:h-16 md:text-lg"

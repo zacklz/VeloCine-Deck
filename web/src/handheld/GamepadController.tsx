@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { triggerTopBack } from '../lib/backNav';
+import { closeSteamKeyboard } from '../lib/playerBackend';
 import {
   activateFocusedElement,
   adjustFocusedRange,
@@ -176,6 +177,15 @@ export function GamepadController({
           return true;
         }
         if (button === 'B') {
+          const active = document.activeElement as HTMLElement | null;
+          const tag = active?.tagName?.toLowerCase();
+          if (tag === 'input' || tag === 'textarea') {
+            void closeSteamKeyboard();
+            if (hasGlobalModal || page !== 'home') {
+              active?.blur();
+            }
+            return true;
+          }
           // Never exit app on home page with no modal open
           if (hasGlobalModal || page !== 'home') {
             triggerTopBack();

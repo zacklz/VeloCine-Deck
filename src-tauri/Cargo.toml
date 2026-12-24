@@ -1,6 +1,6 @@
 [package]
 name = "velocine-deck"
-version = "0.1.5"
+version = "0.1.6"
 description = "VeloCine Deck — SteamOS / Linux handheld Emby client with libmpv hardware decoding"
 authors = ["ZACKLZ"]
 edition = "2021"

@@ -363,6 +363,17 @@ fn open_steam_keyboard() -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn close_steam_keyboard() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open")
+            .arg("steam://close/keyboard")
+            .spawn();
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -387,7 +398,8 @@ pub fn run() {
             mpv_set_sub_delay,
             mpv_stop,
             mpv_get_stats,
-            open_steam_keyboard
+            open_steam_keyboard,
+            close_steam_keyboard
         ])
         .run(tauri::generate_context!())
         .expect("error while running VeloCine Deck");
