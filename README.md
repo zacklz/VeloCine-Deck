@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="./assets/icons/velocine-icon-rounded.png" width="96" height="96" alt="VeloCine Deck Logo" />
+  <img src="./assets/icons/velocine-wordmark.png" width="320" alt="VeloCine Deck" />
 </p>
 
-<h1 align="center">VeloCine Deck</h1>
+<p align="center">
+  <strong>Deck</strong> · Steam Deck / SteamOS / Linux 掌机与游戏主机版
+</p>
 
 <p align="center">
   专为 <strong>Steam Deck 及安装 SteamOS / Linux 的掌机与游戏主机</strong>打造的独立 Emby 客户端。<br />
