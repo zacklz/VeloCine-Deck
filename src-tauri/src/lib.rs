@@ -48,6 +48,68 @@ unsafe fn get_gtk_window_xid(window: &gtk::Widget) -> Option<i64> {
 }
 
 #[cfg(target_os = "linux")]
+unsafe fn disconnect_widget_signal(widget: &gtk::Widget, signal_name: &str) {
+    use std::ffi::CString;
+    extern "C" {
+        fn g_signal_lookup(name: *const libc::c_char, itype: libc::c_ulong) -> libc::c_uint;
+        fn g_signal_handler_find(
+            instance: *mut libc::c_void,
+            mask: libc::c_uint,
+            signal_id: libc::c_uint,
+            detail: libc::c_uint,
+            closure: *mut libc::c_void,
+            func: *mut libc::c_void,
+            data: *mut libc::c_void,
+        ) -> libc::c_ulong;
+        fn g_signal_handler_disconnect(instance: *mut libc::c_void, handler_id: libc::c_ulong);
+        fn gtk_widget_get_type() -> libc::c_ulong;
+    }
+    const G_SIGNAL_MATCH_ID: libc::c_uint = 1;
+    let Ok(c_name) = CString::new(signal_name) else {
+        return;
+    };
+    let sig_id = g_signal_lookup(c_name.as_ptr(), gtk_widget_get_type());
+    if sig_id == 0 {
+        return;
+    }
+    let ptr: *mut gtk::ffi::GtkWidget =
+        gdk::glib::translate::ToGlibPtr::to_glib_none(widget).0;
+    if ptr.is_null() {
+        return;
+    }
+    // Disconnect handlers attached by tauri-runtime-wry::undecorated_resizing,
+    // which panic when WebView is reparented under gtk::Overlay.
+    // WebKitGTK's own class virtual method still delivers all clicks/input normally.
+    loop {
+        let hid = g_signal_handler_find(
+            ptr as *mut libc::c_void,
+            G_SIGNAL_MATCH_ID,
+            sig_id,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        if hid == 0 {
+            break;
+        }
+        g_signal_handler_disconnect(ptr as *mut libc::c_void, hid);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn disconnect_resize_handlers_recursive(widget: &gtk::Widget) {
+    unsafe {
+        disconnect_widget_signal(widget, "button-press-event");
+    }
+    if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+        for child in container.children() {
+            disconnect_resize_handlers_recursive(&child);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn setup_embedded_mpv_surface(app: &tauri::App) {
     let Some(webview_window) = app.get_webview_window("main") else {
         return;
@@ -75,6 +137,10 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     mpv_area.show();
 
     let children = vbox.children();
+    for child in &children {
+        disconnect_resize_handlers_recursive(child);
+    }
+
     let overlay = gtk::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
@@ -286,6 +352,17 @@ fn mpv_get_stats(state: State<MpvState>) -> Result<Option<MpvStats>, String> {
     }))
 }
 
+#[tauri::command]
+fn open_steam_keyboard() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open")
+            .arg("steam://open/keyboard")
+            .spawn();
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -309,7 +386,8 @@ pub fn run() {
             mpv_set_track,
             mpv_set_sub_delay,
             mpv_stop,
-            mpv_get_stats
+            mpv_get_stats,
+            open_steam_keyboard
         ])
         .run(tauri::generate_context!())
         .expect("error while running VeloCine Deck");

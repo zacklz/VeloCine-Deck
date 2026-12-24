@@ -101,4 +101,5 @@ jobs:
           files: |
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/appimage/SHA256SUMS.txt
+            assets/steam/*.png
           generate_release_notes: true
