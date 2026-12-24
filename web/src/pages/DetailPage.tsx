@@ -26,6 +26,7 @@ import { SmartImage } from '../components/SmartImage';
 import { useGamepadBrowseAction } from '../handheld';
 import { useBackLayer } from '../lib/backNav';
 import { api, formatTicks, getEmbyImageUrl } from '../lib/api';
+import { isTauriRuntime } from '../lib/playerBackend';
 import {
   formatMediaSourceMeta,
   pickDefaultMediaSource,
@@ -227,16 +228,21 @@ export function DetailPage({
     };
   }, [itemId]);
 
-  // Auto-focus primary Play / Resume button once Detail item finishes loading
+  // Auto-focus primary Play / Resume button once Detail item (and active episode for Series) finishes loading
+  const activeEpisodeId = activeEpisode?.Id ?? null;
   useEffect(() => {
     if (loading || !item) return;
-    if (document.documentElement.dataset.inputMode !== 'gamepad') return;
+    if (item.Type === 'Series' && !activeEpisodeId) return;
+    if (!isTauriRuntime() && document.documentElement.dataset.inputMode !== 'gamepad') return;
     const t = window.setTimeout(() => {
+      if (isTauriRuntime()) {
+        document.documentElement.dataset.inputMode = 'gamepad';
+      }
       const btn = document.querySelector<HTMLElement>('main [data-autofocus="true"]');
       btn?.focus({ preventScroll: true });
     }, 80);
     return () => window.clearTimeout(t);
-  }, [loading, item]);
+  }, [loading, item, activeEpisodeId]);
 
   useEffect(() => {
     if (!item || item.Type !== 'Series' || !selectedSeasonId) return;
