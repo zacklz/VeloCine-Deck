@@ -2622,6 +2622,7 @@ export function PlayerOverlay({
 
       {/* Center Transport Buttons (Big Car Touch Targets) */}
       <div
+        data-focus-scope="player-hud"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-6 transition-opacity duration-300 sm:gap-10 ${
@@ -2641,6 +2642,7 @@ export function PlayerOverlay({
 
         <button
           type="button"
+          data-autofocus="true"
           onClick={togglePlay}
           className={`flex h-14 w-14 items-center justify-center rounded-full bg-sky-500 text-slate-950 shadow-2xl shadow-sky-500/30 hover:bg-sky-400 active:scale-95 sm:h-18 sm:w-18 ${
             showHud && !videoError ? 'pointer-events-auto' : 'pointer-events-none'

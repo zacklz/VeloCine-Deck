@@ -92,14 +92,44 @@ function getCenter(rect: DOMRect) {
  * Spatial 2D navigation: scores candidates in the requested direction,
  * heavily favoring alignment along the movement axis.
  */
+export function getActiveFocusCandidates(): HTMLElement[] {
+  if (typeof document === 'undefined') return [];
+
+  const traps = Array.from(document.querySelectorAll<HTMLElement>('[data-focus-trap="true"]')).filter(
+    isVisible
+  );
+  if (traps.length > 0) {
+    return getFocusableElements(traps[traps.length - 1]);
+  }
+
+  const hudScopes = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-focus-scope="player-hud"]')
+  ).filter(isVisible);
+  if (hudScopes.length > 0) {
+    const seen = new Set<HTMLElement>();
+    const out: HTMLElement[] = [];
+    for (const s of hudScopes) {
+      for (const el of getFocusableElements(s)) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+    }
+    return out;
+  }
+
+  return getFocusableElements(document.body);
+}
+
 export function moveFocusSpatial(direction: FocusDirection): boolean {
-  const scope = getActiveFocusScope();
-  const candidates = getFocusableElements(scope);
+  const candidates = getActiveFocusCandidates();
   if (candidates.length === 0) return false;
 
   const active = document.activeElement as HTMLElement | null;
-  if (!active || !scope?.contains(active) || !candidates.includes(active)) {
-    return focusFirstInScope(scope);
+  if (!active || !candidates.includes(active)) {
+    const preferred = candidates.find((el) => el.dataset.autofocus === 'true');
+    return focusElement(preferred || candidates[0]);
   }
 
   const originRect = active.getBoundingClientRect();
@@ -145,9 +175,11 @@ export function moveFocusSpatial(direction: FocusDirection): boolean {
 
     if (!inDirection) continue;
 
-    // Heavily reward elements that overlap on the perpendicular axis (same row/column)
-    const crossWeight = overlaps ? 0.65 : 2.6;
-    const score = primary + secondary * crossWeight;
+    // Prioritize elements in the nearest band along the primary axis so UP/DOWN never skips a row
+    // (e.g. from TopNav straight past the Hero Play button into lower shelves).
+    const crossWeight = overlaps ? 0.55 : direction === 'up' || direction === 'down' ? 0.85 : 2.6;
+    const primaryWeight = direction === 'up' || direction === 'down' ? 2.4 : 1.0;
+    const score = primary * primaryWeight + secondary * crossWeight;
 
     if (score < bestScore) {
       bestScore = score;

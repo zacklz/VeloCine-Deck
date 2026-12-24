@@ -47,6 +47,19 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
     loadHome();
   }, [loadHome]);
 
+  // Auto-focus primary Hero Watch button once Home data finishes loading
+  useEffect(() => {
+    if (loading || error) return;
+    if (document.documentElement.dataset.inputMode !== 'gamepad') return;
+    const t = window.setTimeout(() => {
+      const btn = document.querySelector<HTMLElement>('[data-autofocus="true"]');
+      if (btn && (!document.activeElement || document.activeElement === document.body || document.activeElement.tagName === 'HEADER' || btn.closest('main'))) {
+        btn.focus({ preventScroll: true });
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [loading, error]);
+
   const heroItems = useMemo(() => {
     const withBackdrop = latest.filter(
       (i) => (i.BackdropImageTags && i.BackdropImageTags.length > 0) || i.ParentBackdropItemId

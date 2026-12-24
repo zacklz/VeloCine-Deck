@@ -227,6 +227,17 @@ export function DetailPage({
     };
   }, [itemId]);
 
+  // Auto-focus primary Play / Resume button once Detail item finishes loading
+  useEffect(() => {
+    if (loading || !item) return;
+    if (document.documentElement.dataset.inputMode !== 'gamepad') return;
+    const t = window.setTimeout(() => {
+      const btn = document.querySelector<HTMLElement>('main [data-autofocus="true"]');
+      btn?.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [loading, item]);
+
   useEffect(() => {
     if (!item || item.Type !== 'Series' || !selectedSeasonId) return;
     let active = true;
