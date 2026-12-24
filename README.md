@@ -39,6 +39,14 @@
 > 若部分驱动或 Gamescope 下黑屏，可在 Steam 启动选项里加：
 > `WEBKIT_DISABLE_DMABUF_RENDERER=1 %command%`
 
+### 自定义 Steam 游戏模式封面（`assets/steam/`）
+
+仓库内已附带全套 Steam 游戏模式美术素材，可在桌面模式右键「非 Steam 游戏」→ 管理 → 设置自定义图：
+- **竖版封面**（600×900）：`assets/steam/poster.png`
+- **横版海报**（920×430）：`assets/steam/grid-wide.png`
+- **详情页背景**（1920×620）：`assets/steam/hero.png`
+- **透明字标 Logo**：`assets/steam/logo.png`
+
 ---
 
 ## 开发

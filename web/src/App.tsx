@@ -42,6 +42,7 @@ type ViewState =
 
 export function App() {
   const [authChecking, setAuthChecking] = useState(true);
+  const [splashDone, setSplashDone] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [view, setView] = useState<ViewState>({ page: 'home' });
   const [, setHistory] = useState<ViewState[]>([]);
@@ -79,6 +80,8 @@ export function App() {
         .then(setProbe)
         .catch(() => {});
     }
+    const splashTimer = window.setTimeout(() => setSplashDone(true), 850);
+    return () => window.clearTimeout(splashTimer);
   }, []);
 
   useEffect(() => {
@@ -160,10 +163,19 @@ export function App() {
     navigate({ page: 'detail', itemId: item.Id });
   };
 
-  if (authChecking) {
+  if (authChecking || !splashDone) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#090d16]">
-        <div className="h-10 w-10 animate-spin rounded-full border-4 border-white/15 border-t-sky-400" />
+      <div className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-[#090d16]">
+        <div className="pointer-events-none absolute h-[360px] w-[680px] rounded-full bg-gradient-to-r from-amber-500/15 via-sky-500/20 to-cyan-400/15 blur-3xl" />
+        <img
+          src="/brand-wordmark.png"
+          alt="VeloCine Deck"
+          className="relative h-14 w-auto animate-pulse drop-shadow-[0_0_24px_rgba(56,189,248,0.35)] md:h-18"
+        />
+        <div className="relative mt-5 flex items-center gap-2 text-xs tracking-[0.2em] text-slate-400">
+          <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
+          <span>DECK</span>
+        </div>
       </div>
     );
   }
