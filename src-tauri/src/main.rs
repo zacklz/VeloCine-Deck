@@ -33,6 +33,11 @@ fn main() {
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
+
+        // Point bundled libva inside the AppImage to SteamOS/Arch system DRI drivers for AMD/Intel VA-API hwdec.
+        if std::env::var_os("LIBVA_DRIVERS_PATH").is_none() && std::path::Path::new("/usr/lib/dri").is_dir() {
+            std::env::set_var("LIBVA_DRIVERS_PATH", "/usr/lib/dri");
+        }
     }
     velocine_deck_lib::run()
 }

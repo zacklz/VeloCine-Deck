@@ -274,12 +274,28 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     let overlay = gtk::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
+    overlay.set_app_paintable(true);
     overlay.add(&mpv_area);
 
     for child in children {
         vbox.remove(&child);
+        child.set_app_paintable(true);
+        if let Some(vis) = child.screen().and_then(|s| s.rgba_visual()) {
+            child.set_visual(Some(&vis));
+        }
         overlay.add_overlay(&child);
         overlay.set_overlay_pass_through(&child, false);
+    }
+
+    vbox.set_app_paintable(true);
+    let css = gtk::CssProvider::new();
+    let _ = css.load_from_data(b"window, overlay, box { background-color: transparent; background-image: none; }");
+    if let Some(screen) = gtk::prelude::GtkWindowExt::screen(&gtk_win) {
+        gtk::StyleContext::add_provider_for_screen(
+            &screen,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
     }
 
     let state = app.state::<MpvState>();

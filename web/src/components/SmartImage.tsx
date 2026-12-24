@@ -42,6 +42,7 @@ export function SmartImage({
       src={candidates[activeIdx]}
       alt={alt}
       loading={loading}
+      draggable={false}
       className={className}
       onError={() => {
         const next = activeIdx + 1;

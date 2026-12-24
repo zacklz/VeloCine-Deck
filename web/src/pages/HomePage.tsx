@@ -151,7 +151,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
               }
             }
           }}
-          className="relative h-[340px] w-full overflow-hidden bg-slate-950 sm:h-[420px] md:h-[clamp(480px,54vh,620px)]"
+          className="relative h-[340px] w-full scroll-mt-24 overflow-hidden bg-slate-950 sm:h-[420px] md:h-[clamp(480px,54vh,620px)]"
         >
           <SmartImage
             key={activeHero.Id}
@@ -195,6 +195,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                 <img
                   src={getEmbyImageUrl(activeHero.Id, 'Logo', 640, activeHero.ImageTags?.Logo)}
                   alt={activeHero.Name}
+                  draggable={false}
                   onError={() =>
                     setLogoFailedIds((prev) => ({ ...prev, [activeHero.Id]: true }))
                   }
@@ -244,7 +245,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                   type="button"
                   data-autofocus="true"
                   onClick={() => onSelectItem(activeHero)}
-                  className="vc-btn-primary inline-flex h-12 items-center gap-2 rounded-2xl bg-white px-6 text-sm font-bold text-slate-950 shadow-xl"
+                  className="vc-btn-primary inline-flex h-12 scroll-mt-28 items-center gap-2 rounded-2xl bg-white px-6 text-sm font-bold text-slate-950 shadow-xl"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   立即观看
