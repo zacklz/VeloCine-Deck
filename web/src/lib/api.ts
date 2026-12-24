@@ -873,27 +873,34 @@ export const api = {
   },
 
   getAdminOverview: async (): Promise<AdminOverview> => {
-    const [info, counts, views] = await Promise.all([
+    const [info, plugins, views] = await Promise.all([
       embyFetch<any>('/emby/System/Info'),
-      embyFetch<any>('/emby/Items/Counts'),
-      embyFetch<any>('/emby/Library/VirtualFolders'),
+      embyFetch<any[]>('/emby/Plugins').catch(() => []),
+      embyFetch<any[]>('/emby/Library/VirtualFolders'),
     ]);
     return {
-      server: {
-        name: info?.ServerName || 'Emby',
+      systemInfo: {
+        serverName: info?.ServerName || 'Emby',
         version: info?.Version || '',
         operatingSystem: info?.OperatingSystem || '',
-        hasPendingRestart: Boolean(info?.HasPendingRestart),
         hasUpdateAvailable: Boolean(info?.HasUpdateAvailable),
+        id: info?.Id || '',
       },
-      counts: {
-        movieCount: counts?.MovieCount || 0,
-        seriesCount: counts?.SeriesCount || 0,
-        episodeCount: counts?.EpisodeCount || 0,
-      },
-      libraries: Array.isArray(views) ? views : [],
-      plugins: [],
-    } as unknown as AdminOverview;
+      plugins: (Array.isArray(plugins) ? plugins : []).map((p) => ({
+        id: p?.Id || p?.Name || '',
+        name: p?.Name || '',
+        version: p?.Version || '',
+        description: p?.Description || '',
+      })),
+      libraries: (Array.isArray(views) ? views : []).map((v) => ({
+        itemId: v?.ItemId || v?.Id || v?.Name || '',
+        name: v?.Name || '',
+        collectionType: v?.CollectionType || 'mixed',
+        locations: Array.isArray(v?.Locations) ? v.Locations : [],
+        refreshProgress: typeof v?.RefreshProgress === 'number' ? v.RefreshProgress : null,
+        refreshStatus: v?.RefreshStatus || 'Idle',
+      })),
+    };
   },
 
   refreshAllLibraries: async () => {
@@ -902,8 +909,23 @@ export const api = {
   },
 
   getAdminTasks: async () => {
-    const tasks = await embyFetch<AdminScheduledTask[]>('/emby/ScheduledTasks');
-    return { tasks: Array.isArray(tasks) ? tasks : [] };
+    const raw = await embyFetch<any[]>('/emby/ScheduledTasks');
+    const tasks: AdminScheduledTask[] = (Array.isArray(raw) ? raw : []).map((t) => ({
+      id: t?.Id || '',
+      name: t?.Name || '',
+      category: t?.Category || '其他',
+      description: t?.Description || '',
+      state: t?.State || 'Idle',
+      progress: typeof t?.CurrentProgressPercentage === 'number' ? t.CurrentProgressPercentage : null,
+      lastExecution: t?.LastExecutionResult
+        ? {
+            status: t.LastExecutionResult.Status || '',
+            endTimeUtc: t.LastExecutionResult.EndTimeUtc,
+            errorMessage: t.LastExecutionResult.ErrorMessage,
+          }
+        : null,
+    }));
+    return { tasks };
   },
 
   startAdminTask: async (taskId: string) => {

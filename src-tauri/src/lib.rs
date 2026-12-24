@@ -60,13 +60,20 @@ impl MpvHandle {
             return Err("mpv_create() returned null (check LC_NUMERIC=C)".into());
         }
         let handle = Self(ctx);
+        // Write diagnostic log under user cache so SteamOS playback issues are immediately inspectable.
+        if let Ok(home) = std::env::var("HOME") {
+            let log_dir = format!("{home}/.cache/velocine-deck");
+            let _ = std::fs::create_dir_all(&log_dir);
+            let _ = handle.set_prop("log-file", &format!("{log_dir}/mpv.log"));
+            let _ = handle.set_prop("msg-level", "all=info,cplayer=v,vo=v,hwdec=v,ffmpeg=warn");
+        }
         // Set safe defaults (including X11 wid when available) BEFORE mpv_initialize
         if let Some(xid) = wid {
             let _ = handle.set_prop("wid", &xid.to_string());
         }
         let _ = handle.set_prop("hwdec", "auto-safe");
         let _ = handle.set_prop("vo", "gpu");
-        let _ = handle.set_prop("gpu-context", "auto");
+        let _ = handle.set_prop("gpu-context", "x11egl,auto");
         let _ = handle.set_prop("keep-open", "yes");
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
@@ -251,6 +258,12 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     mpv_area.set_hexpand(true);
     mpv_area.set_vexpand(true);
     mpv_area.set_can_focus(false);
+    mpv_area.set_app_paintable(true);
+    mpv_area.connect_draw(|_, cr| {
+        cr.set_source_rgb(0.0, 0.0, 0.0);
+        let _ = cr.paint();
+        glib::Propagation::Stop
+    });
     mpv_area.show();
 
     let children = vbox.children();
@@ -269,25 +282,7 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         overlay.set_overlay_pass_through(&child, false);
     }
 
-    vbox.pack_start(&overlay, true, true, 0);
-    overlay.show_all();
-
-    // Ensure WebView itself uses transparent RGBA background so libmpv shows through underneath
-    let _ = webview_window.with_webview(|wv| {
-        #[cfg(target_os = "linux")]
-        {
-            use webkit2gtk::WebViewExt;
-            let view = wv.inner();
-            let transparent = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
-            view.set_background_color(&transparent);
-            view.set_can_focus(true);
-            view.grab_focus();
-        }
-    });
-    gtk_win.present();
-
     let state = app.state::<MpvState>();
-    let mpv_area_clone = mpv_area.clone();
     let app_handle = app.handle().clone();
     mpv_area.connect_realize(move |w| {
         if let Some(xid) = unsafe { get_gtk_window_xid(w.upcast_ref::<gtk::Widget>()) } {
@@ -303,6 +298,29 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         }
     });
 
+    vbox.pack_start(&overlay, true, true, 0);
+    overlay.show_all();
+
+    // Ensure WebView itself uses transparent RGBA background so libmpv shows through underneath
+    let rgba_visual = gtk::prelude::GtkWindowExt::screen(&gtk_win).and_then(|s| s.rgba_visual());
+    let _ = webview_window.with_webview(|wv| {
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            let view = wv.inner();
+            view.set_app_paintable(true);
+            if let Some(ref vis) = rgba_visual {
+                view.set_visual(Some(vis));
+            }
+            let transparent = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+            view.set_background_color(&transparent);
+            view.set_can_focus(true);
+            view.grab_focus();
+        }
+    });
+    gtk_win.present();
+
+    let mpv_area_clone = mpv_area.clone();
     if mpv_area_clone.is_realized() {
         if let Some(xid) = unsafe { get_gtk_window_xid(mpv_area_clone.upcast_ref::<gtk::Widget>()) }
         {
