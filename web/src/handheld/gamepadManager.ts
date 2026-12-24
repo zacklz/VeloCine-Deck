@@ -8,8 +8,8 @@ import type { GamepadAxesState, GamepadButton, GamepadButtonEvent, GamepadHandle
 const STANDARD_BUTTON_MAP: Partial<Record<number, GamepadButton>> = {
   0: 'A',
   1: 'B',
-  2: 'X',
-  3: 'Y',
+  2: 'Y',
+  3: 'X',
   4: 'LB',
   5: 'RB',
   6: 'LT',
