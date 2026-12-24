@@ -5,7 +5,7 @@
 <h1 align="center">VeloCine Deck</h1>
 
 <p align="center">
-  专为 <strong>SteamOS / Linux 掌机</strong>（ROG Ally、Steam Deck）与 <strong>XREAL 等 XR 眼镜</strong>打造的独立 Emby 客户端。<br />
+  专为 <strong>Steam Deck 及安装 SteamOS / Linux 的掌机与游戏主机</strong>打造的独立 Emby 客户端。<br />
   直连 Emby 服务器（可选填弹幕 API），全程手柄盲操，底层基于 <strong>Tauri v2 + libmpv</strong>。
 </p>
 

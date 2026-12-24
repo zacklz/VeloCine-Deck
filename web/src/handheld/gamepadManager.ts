@@ -3,7 +3,7 @@ import { setInputMode } from './inputMode';
 import type { GamepadAxesState, GamepadButton, GamepadButtonEvent, GamepadHandler } from './types';
 
 /**
- * W3C Standard Gamepad button index mapping (Xbox / SteamOS / ROG Ally / Steam Deck)
+ * W3C Standard Gamepad button index mapping (Xbox / SteamOS / Steam Deck)
  */
 const STANDARD_BUTTON_MAP: Partial<Record<number, GamepadButton>> = {
   0: 'A',

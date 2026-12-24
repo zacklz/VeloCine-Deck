@@ -1503,7 +1503,7 @@ export function PlayerOverlay({
     return () => window.cancelAnimationFrame(raf);
   }, [drawer, showHud, videoError, applyBrightness, flashOsd, markManualSeekInIntro]);
 
-  // Gamepad controls for PlayerOverlay (SteamOS / ROG Ally + XREAL blind-op)
+  // Gamepad controls for PlayerOverlay (SteamOS / Steam Deck blind-op)
   useGamepadHandler((e) => {
     const { button, phase, wasLong } = e;
 
