@@ -39,6 +39,20 @@
 > 若部分驱动或 Gamescope 下黑屏，可在 Steam 启动选项里加：
 > `WEBKIT_DISABLE_DMABUF_RENDERER=1 %command%`
 
+### SteamOS 启动与调试说明
+
+- **官方启动包装脚本**：仓库提供 [scripts/velocine-deck-launch.sh](scripts/velocine-deck-launch.sh)，自动补齐 `DISPLAY=:0`、`GDK_BACKEND=x11`、`XDG_RUNTIME_DIR=/run/user/<uid>` 与 `WEBKIT_DISABLE_DMABUF_RENDERER=1`（`v0.1.3` 起应用自身也已内置相同回退逻辑）。
+- **非 Steam 快捷方式拉起**：请使用完整的 64 位 ID：
+  ```bash
+  steam "steam://rungameid/<64位ID>"
+  ```
+  （不要使用 `steam.sh -applaunch <32位ID>`，非 Steam 快捷方式无法识别。）
+- **SSH 下常驻调试启动**：请使用 `systemd-run --user --scope`（不要用 `nohup ... &`，否则会随 SSH 会话退出）：
+  ```bash
+  systemd-run --user --scope env DISPLAY=:0 GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 ~/Applications/VeloCine-Deck.AppImage
+  ```
+- **非致命提示**：启动日志中的常规 GTK 警告不影响窗口创建与运行。
+
 ### 自定义 Steam 游戏模式封面（`assets/steam/`）
 
 仓库内已附带全套 Steam 游戏模式美术素材，可在桌面模式右键「非 Steam 游戏」→ 管理 → 设置自定义图：

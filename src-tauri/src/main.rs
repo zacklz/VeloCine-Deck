@@ -3,10 +3,32 @@
 fn main() {
     #[cfg(target_os = "linux")]
     {
+        // Steam Game Mode may launch without DISPLAY set; fall back to :0 so GTK/X11 connects.
+        let has_display = std::env::var("DISPLAY")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        if !has_display {
+            std::env::set_var("DISPLAY", ":0");
+        }
+
         // Prefer X11/XWayland backend so libmpv can cleanly embed via X11 wid
         // underneath the transparent WebKitGTK overlay on SteamOS / Gamescope.
-        if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("DISPLAY").is_some() {
+        if std::env::var_os("GDK_BACKEND").is_none() {
             std::env::set_var("GDK_BACKEND", "x11");
+        }
+
+        // Ensure XDG_RUNTIME_DIR is set when launched from minimal Steam/SSH environments.
+        let has_runtime = std::env::var("XDG_RUNTIME_DIR")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        if !has_runtime {
+            let uid = unsafe { libc::getuid() };
+            std::env::set_var("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
+        }
+
+        // Mitigate WebKitGTK DMA-BUF renderer black-screens & input focus crashes on Gamescope/SteamOS.
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
     }
     velocine_deck_lib::run()

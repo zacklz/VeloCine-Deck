@@ -167,8 +167,12 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
 
             <div className="flex gap-2">
               <input
-                type="url"
+                type="text"
                 inputMode="url"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                data-autofocus="true"
                 value={serverUrl}
                 onChange={(e) => {
                   setServerUrl(e.target.value);
@@ -176,7 +180,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                   setProbeError(null);
                 }}
                 placeholder="https://emby.example.com:8920"
-                className="h-12 min-w-0 flex-1 rounded-xl border border-white/12 bg-white/5 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-sky-500 focus:bg-white/10"
+                className="h-12 min-w-0 flex-1 rounded-xl border border-white/12 bg-white/5 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-sky-400 focus:bg-white/10 focus:ring-2 focus:ring-sky-400/40"
               />
               <button
                 type="button"

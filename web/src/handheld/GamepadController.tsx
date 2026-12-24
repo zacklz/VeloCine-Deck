@@ -9,7 +9,7 @@ import {
 } from './focusEngine';
 import { getAxesState, startGamepadPolling, useGamepadHandler } from './gamepadManager';
 import { GamepadHintBar } from './GamepadHintBar';
-import { initInputModeListeners, subscribeInputMode } from './inputMode';
+import { initInputModeListeners, setInputMode, subscribeInputMode } from './inputMode';
 import type { GamepadBrowseAction, GamepadHintItem } from './types';
 
 export type BrowsePageKind = 'login' | 'home' | 'library' | 'search' | 'detail';
@@ -79,6 +79,36 @@ export function GamepadController({
     }, 80);
     return () => window.clearTimeout(t);
   }, [page, hasGlobalModal, playerOpen]);
+
+  // Keyboard arrow-key navigation fallback (for Steam Input templates sending Arrow keys)
+  useEffect(() => {
+    if (playerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isTextInput = tag === 'input' || tag === 'textarea';
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setInputMode('gamepad');
+        moveFocusSpatial('up');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setInputMode('gamepad');
+        moveFocusSpatial('down');
+      } else if (e.key === 'ArrowLeft' && !isTextInput) {
+        e.preventDefault();
+        setInputMode('gamepad');
+        if (!adjustFocusedRange(-1)) moveFocusSpatial('left');
+      } else if (e.key === 'ArrowRight' && !isTextInput) {
+        e.preventDefault();
+        setInputMode('gamepad');
+        if (!adjustFocusedRange(1)) moveFocusSpatial('right');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [playerOpen]);
 
   // Smooth Right Stick vertical scrolling in browse / modal mode
   useEffect(() => {

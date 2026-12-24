@@ -133,12 +133,3 @@ html[data-input-mode="gamepad"] [tabindex]:focus {
   position: relative;
 }
 
-html[data-input-mode="gamepad"] {
-  cursor: none;
-}
-
-html[data-input-mode="gamepad"] button,
-html[data-input-mode="gamepad"] a {
-  cursor: none;
-}
-
