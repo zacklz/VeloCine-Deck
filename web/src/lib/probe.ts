@@ -5,6 +5,7 @@ import type {
   CompatibilityAssessment,
   MediaSource,
 } from '../types';
+import { isTauriRuntime } from './playerBackend';
 
 const PROBE_STORAGE_KEY = 'velocine_probe_result_v1';
 
@@ -380,7 +381,8 @@ export function evaluateMediaCompatibility(
   source: MediaSource | null | undefined,
   probe: ClientProbeResult | null
 ): CompatibilityAssessment {
-  if (!source) {
+  // Native Tauri + libmpv handles H.264/HEVC 10-bit/AV1/AC-3/E-AC-3/DTS/MKV/ASS/PGS directly
+  if (isTauriRuntime() || !source) {
     return {
       compatible: true,
       level: 'direct',

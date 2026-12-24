@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Activity, ArrowLeft, Download, LogOut, Search, Server, Settings, X } from 'lucide-react';
 import { usePwaInstall } from '../lib/pwa';
+import { isTauriRuntime } from '../lib/playerBackend';
 import type { AuthUser, ClientProbeResult } from '../types';
 
 interface TopNavProps {
@@ -37,11 +38,13 @@ export function TopNav({
   const { isStandalone, canInstallPrompt, triggerInstall } = usePwaInstall();
 
   const hevcSupported = probe?.codecs.hevc8?.supported;
-  const probeBadge = !probe
-    ? '未自检'
-    : hevcSupported
-      ? 'H264+H265'
-      : '仅H264直链';
+  const probeBadge = isTauriRuntime()
+    ? 'libmpv 硬解'
+    : !probe
+      ? '未自检'
+      : hevcSupported
+        ? 'H264+H265'
+        : '仅H264直链';
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
