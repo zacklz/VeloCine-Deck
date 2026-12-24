@@ -123,6 +123,9 @@ export function getActiveFocusCandidates(): HTMLElement[] {
 }
 
 export function moveFocusSpatial(direction: FocusDirection): boolean {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.inputMode = 'gamepad';
+  }
   const candidates = getActiveFocusCandidates();
   if (candidates.length === 0) return false;
 

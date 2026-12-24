@@ -3,6 +3,9 @@
 fn main() {
     #[cfg(target_os = "linux")]
     {
+        // libmpv strictly requires LC_NUMERIC=C; GTK init otherwise sets user locale and mpv_create() returns NULL.
+        std::env::set_var("LC_NUMERIC", "C");
+
         // Steam Game Mode may launch without DISPLAY set; fall back to :0 so GTK/X11 connects.
         let has_display = std::env::var("DISPLAY")
             .map(|v| !v.trim().is_empty())

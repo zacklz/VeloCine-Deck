@@ -254,6 +254,59 @@ function parseBrowserInfo(ua: string): { browserName: string; chromiumVersion: s
 }
 
 export async function runClientCapabilityProbe(): Promise<ClientProbeResult> {
+  if (isTauriRuntime()) {
+    const codecs: Record<string, CodecSupportStatus> = {};
+    for (const target of PROBE_TARGETS) {
+      codecs[target.id] = {
+        id: target.id,
+        label: target.label,
+        category: target.category,
+        canPlayType: 'libmpv',
+        mediaCapabilitiesSupported: true,
+        mediaCapabilitiesSmooth: true,
+        mediaCapabilitiesPowerEfficient: true,
+        supported: true,
+        hardwareHint: 'hardware',
+      };
+    }
+    codecs.hlsJs = {
+      id: 'hlsJs',
+      label: 'HLS 流媒体 (libmpv 原生)',
+      category: 'container',
+      canPlayType: 'libmpv',
+      mediaCapabilitiesSupported: true,
+      mediaCapabilitiesSmooth: true,
+      mediaCapabilitiesPowerEfficient: true,
+      supported: true,
+      hardwareHint: 'hardware',
+    };
+
+    const result: ClientProbeResult = {
+      probedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent || '',
+      browserName: 'Tauri + libmpv 原生硬解',
+      chromiumVersion: null,
+      platform: navigator.platform || 'Linux Handheld',
+      screenWidth: window.screen?.width || window.innerWidth,
+      screenHeight: window.screen?.height || window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      hardwareConcurrency: navigator.hardwareConcurrency || 0,
+      isSecureContext: true,
+      apis: {
+        mediaCapabilities: true,
+        mediaSource: true,
+        webCodecs: true,
+        sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+        wakeLock: 'wakeLock' in navigator,
+        fullscreen: Boolean(document.documentElement.requestFullscreen),
+      },
+      codecs,
+    };
+
+    saveProbeResult(result);
+    return result;
+  }
+
   const video = document.createElement('video');
   const audio = document.createElement('audio');
   const hasMC = typeof navigator !== 'undefined' && 'mediaCapabilities' in navigator;
@@ -363,7 +416,12 @@ export function loadSavedProbeResult(): ClientProbeResult | null {
   try {
     const raw = localStorage.getItem(PROBE_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as ClientProbeResult;
+    const parsed = JSON.parse(raw) as ClientProbeResult;
+    // Invalidate stale WebKitGTK probe results when running under native Tauri + libmpv
+    if (isTauriRuntime() && !parsed.browserName?.includes('libmpv')) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

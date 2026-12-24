@@ -575,29 +575,56 @@ export const api = {
     const s = loadSession();
     if (!s) {
       return {
-        checkedAt: new Date().toISOString(),
+        ok: false,
+        timestamp: new Date().toISOString(),
+        authenticated: false,
+        clientIp: 'local',
+        userAgent: navigator.userAgent || '',
         emby: { ok: false, error: '未登录' },
-        strm: { configured: false, ok: false },
-        danmu: { configured: false, ok: false },
-      } as unknown as ServerDiagProbeResult;
+        strmService: { ok: true, skipped: true, reason: '客户端直连模式（无需独立 STRM 服务）' },
+        directStream: null,
+      };
     }
     const t0 = performance.now();
     let embyOk = false;
     let embyLatency = 0;
+    let embyError: string | undefined;
+    let serverName: string | undefined;
+    let version: string | undefined;
     try {
-      await embyFetch('/emby/System/Info/Public', { method: 'GET' }, { serverUrl: s.serverUrl });
+      const info = await embyFetch<{ ServerName?: string; Version?: string }>(
+        '/emby/System/Info/Public',
+        { method: 'GET' },
+        { serverUrl: s.serverUrl }
+      );
       embyOk = true;
       embyLatency = Math.round(performance.now() - t0);
-    } catch {
+      serverName = info?.ServerName;
+      version = info?.Version;
+    } catch (err) {
       embyOk = false;
+      embyError = err instanceof Error ? err.message : '连接失败';
     }
-    const danmuCfg = getDanmuConfig();
     return {
-      checkedAt: new Date().toISOString(),
-      emby: { ok: embyOk, latencyMs: embyLatency, url: s.serverUrl },
-      strm: { configured: false, ok: true },
-      danmu: { configured: Boolean(danmuCfg), ok: Boolean(danmuCfg) },
-    } as unknown as ServerDiagProbeResult;
+      ok: embyOk,
+      timestamp: new Date().toISOString(),
+      authenticated: true,
+      clientIp: 'local',
+      userAgent: navigator.userAgent || '',
+      emby: {
+        ok: embyOk,
+        latencyMs: embyOk ? embyLatency : undefined,
+        serverName,
+        version,
+        error: embyError,
+      },
+      strmService: {
+        ok: true,
+        skipped: true,
+        reason: '掌机直连模式（由 libmpv 直接解析并播放 Emby / STRM 302 直链）',
+      },
+      directStream: null,
+    };
   },
 
   getPreferences: async () => {

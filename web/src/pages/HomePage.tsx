@@ -5,6 +5,7 @@ import { MediaCard } from '../components/MediaCard';
 import { SmartImage } from '../components/SmartImage';
 import { useGamepadBrowseAction } from '../handheld';
 import { api, formatTicks, getEmbyImageUrl } from '../lib/api';
+import { isTauriRuntime } from '../lib/playerBackend';
 import type { EmbyItem, LibraryLatestSection } from '../types';
 
 interface HomePageProps {
@@ -50,13 +51,14 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
   // Auto-focus primary Hero Watch button once Home data finishes loading
   useEffect(() => {
     if (loading || error) return;
-    if (document.documentElement.dataset.inputMode !== 'gamepad') return;
+    if (!isTauriRuntime() && document.documentElement.dataset.inputMode !== 'gamepad') return;
     const t = window.setTimeout(() => {
+      document.documentElement.dataset.inputMode = 'gamepad';
       const btn = document.querySelector<HTMLElement>('[data-autofocus="true"]');
-      if (btn && (!document.activeElement || document.activeElement === document.body || document.activeElement.tagName === 'HEADER' || btn.closest('main'))) {
+      if (btn) {
         btn.focus({ preventScroll: true });
       }
-    }, 60);
+    }, 80);
     return () => window.clearTimeout(t);
   }, [loading, error]);
 

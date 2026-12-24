@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { isTauriRuntime } from '../lib/playerBackend';
 import { runClientCapabilityProbe } from '../lib/probe';
 import type { ClientProbeResult, CodecSupportStatus, ServerDiagProbeResult } from '../types';
 
@@ -142,6 +143,17 @@ export function ProbeModal({
         </div>
 
         <div className="safe-bottom flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
+          {isTauriRuntime() && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <div className="font-semibold text-emerald-300">原生 libmpv 解码引擎已启用</div>
+                <div className="mt-0.5 text-emerald-200/80">
+                  实际播放由内置 libmpv + VA-API 负责，不受 WebKit 界面内核编解码限制；播放中按 R3 可查看实时硬解状态。
+                </div>
+              </div>
+            </div>
+          )}
           {/* Action bar */}
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -250,8 +262,8 @@ export function ProbeModal({
                   <div className="rounded-xl bg-black/30 p-3">
                     <div className="text-xs text-slate-400">STRM 直链服务</div>
                     <div className="mt-1 text-sm font-semibold text-white">
-                      {linkDiag.strmService.skipped
-                        ? linkDiag.strmService.reason
+                      {!linkDiag.strmService || linkDiag.strmService.skipped
+                        ? linkDiag.strmService?.reason || '掌机直连模式（无需独立 STRM 服务）'
                         : linkDiag.strmService.ok
                           ? `可达 (${linkDiag.strmService.latencyMs} ms)`
                           : `不可达: ${linkDiag.strmService.error}`}

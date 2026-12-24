@@ -48,13 +48,22 @@ fn mpv_err(code: c_int) -> String {
 }
 
 impl MpvHandle {
-    fn new() -> Result<Self, String> {
+    fn new(wid: Option<i64>) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            // GTK calls setlocale(LC_ALL, ""), which makes libmpv reject mpv_create() with NULL.
+            let c = CString::new("C").unwrap();
+            libc::setlocale(libc::LC_NUMERIC, c.as_ptr());
+        }
         let ctx = unsafe { mpv_create() };
         if ctx.is_null() {
-            return Err("mpv_create() returned null".into());
+            return Err("mpv_create() returned null (check LC_NUMERIC=C)".into());
         }
         let handle = Self(ctx);
-        // Set safe defaults BEFORE mpv_initialize
+        // Set safe defaults (including X11 wid when available) BEFORE mpv_initialize
+        if let Some(xid) = wid {
+            let _ = handle.set_prop("wid", &xid.to_string());
+        }
         let _ = handle.set_prop("hwdec", "auto-safe");
         let _ = handle.set_prop("vo", "gpu");
         let _ = handle.set_prop("gpu-context", "auto");
@@ -271,8 +280,11 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
             let view = wv.inner();
             let transparent = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
             view.set_background_color(&transparent);
+            view.set_can_focus(true);
+            view.grab_focus();
         }
     });
+    gtk_win.present();
 
     let state = app.state::<MpvState>();
     let mpv_area_clone = mpv_area.clone();
@@ -306,12 +318,8 @@ fn ensure_mpv(state: &State<MpvState>) -> Result<(), String> {
     if guard.is_some() {
         return Ok(());
     }
-    let mpv = MpvHandle::new()?;
-    if let Ok(wid_guard) = state.wid.lock() {
-        if let Some(xid) = *wid_guard {
-            let _ = mpv.set_prop("wid", &xid.to_string());
-        }
-    }
+    let wid = state.wid.lock().ok().and_then(|g| *g);
+    let mpv = MpvHandle::new(wid)?;
     *guard = Some(mpv);
     Ok(())
 }

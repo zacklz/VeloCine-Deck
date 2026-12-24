@@ -5,6 +5,7 @@ set -euo pipefail
 # Ensures DISPLAY, GDK_BACKEND, XDG_RUNTIME_DIR, and WebKitGTK flags are set
 # even when launched from Steam Game Mode or minimal sessions.
 
+export LC_NUMERIC=C
 export DISPLAY="${DISPLAY:-:0}"
 export GDK_BACKEND="${GDK_BACKEND:-x11}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
