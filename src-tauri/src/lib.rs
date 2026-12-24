@@ -160,6 +160,17 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     let wid_arc = std::sync::Arc::new(Mutex::new(None::<i64>));
     let _ = wid_arc;
 
+    // Ensure WebView itself uses transparent RGBA background so libmpv shows through underneath
+    let _ = webview_window.with_webview(|wv| {
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            let view = wv.inner();
+            let transparent = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+            view.set_background_color(&transparent);
+        }
+    });
+
     // Capture X11 window ID once realized (and immediately if already realized)
     let app_handle = app.handle().clone();
     mpv_area.connect_realize(move |w| {

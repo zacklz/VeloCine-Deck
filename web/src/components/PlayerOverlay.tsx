@@ -686,7 +686,7 @@ export function PlayerOverlay({
       video.load();
       video.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
     } else {
-      setVideoError('当前浏览器不支持 MSE / HLS 播放');
+      setVideoError('当前环境不支持 MSE / HLS 播放');
     }
   }, [source, mode, selectedAudioIdx, burnSubIdx, item.Id]);
 
@@ -855,6 +855,15 @@ export function PlayerOverlay({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [nextCountdown, nextEpisode, onSelectEpisode]);
+
+  // Make document root/body transparent while native libmpv renders underneath the WebView
+  useEffect(() => {
+    if (!mpvBackend) return;
+    document.documentElement.classList.add('vc-mpv-active');
+    return () => {
+      document.documentElement.classList.remove('vc-mpv-active');
+    };
+  }, [mpvBackend]);
 
   // Poll libmpv telemetry when running inside Tauri native shell
   useEffect(() => {
@@ -2158,7 +2167,7 @@ export function PlayerOverlay({
           const codecTag = source?.videoStream ? `${source.videoStream.codec.toUpperCase()}/${source.audioStreams[0]?.codec?.toUpperCase() || '?'}` : '';
           setVideoErrorDetail([errMsg, srcTag, codecTag].filter(Boolean).join(' | '));
           if (mode === 'direct') {
-            setVideoError('直链原画播放失败（可能是当前浏览器不支持该编码或网络波动）');
+            setVideoError('直链原画播放失败（可能是解码不支持或网络波动）');
           } else {
             setVideoError('兼容模式视频流加载失败，请重试');
           }

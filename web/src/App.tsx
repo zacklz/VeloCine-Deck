@@ -5,6 +5,7 @@ import { ProbeModal } from './components/ProbeModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TopNav } from './components/TopNav';
 import { GamepadController } from './handheld';
+import { isTauriRuntime } from './lib/playerBackend';
 import { api } from './lib/api';
 import {
   clearAllBackLayers,
@@ -180,8 +181,10 @@ export function App() {
     );
   }
 
+  const hidePageUnderMpv = Boolean(playerState && isTauriRuntime());
+
   return (
-    <div className="min-h-dvh bg-[#090d16] text-slate-100">
+    <div className={`min-h-dvh text-slate-100 ${hidePageUnderMpv ? 'bg-transparent' : 'bg-[#090d16]'}`}>
       {!user ? (
         <LoginPage
           onSuccess={(u) => {
@@ -191,6 +194,7 @@ export function App() {
         />
       ) : (
         <>
+          <div className={hidePageUnderMpv ? 'hidden' : 'contents'}>
           <TopNav
             user={user}
             probe={probe}
@@ -244,6 +248,7 @@ export function App() {
               />
             )}
           </main>
+          </div>
 
           {playerState && (
             <PlayerOverlay

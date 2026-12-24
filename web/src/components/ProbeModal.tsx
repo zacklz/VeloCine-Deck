@@ -126,9 +126,9 @@ export function ProbeModal({
               <Activity className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">浏览器解码自检</h2>
+              <h2 className="text-lg font-bold text-white">解码与链路自检</h2>
               <p className="text-xs text-slate-400">
-                检测当前浏览器的解码能力与直链连通性，帮助你获得更流畅的播放体验
+                检测当前客户端的解码能力与直链连通性，帮助你获得更流畅的播放体验
               </p>
             </div>
           </div>
@@ -151,7 +151,7 @@ export function ProbeModal({
               className="inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${probingClient ? 'animate-spin' : ''}`} />
-              {probingClient ? '检测中...' : '重新检测浏览器'}
+              {probingClient ? '检测中...' : '重新检测设备'}
             </button>
 
             <button
@@ -178,7 +178,7 @@ export function ProbeModal({
           {probe && (
             <div className="grid gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <div className="text-xs text-slate-400">浏览器内核</div>
+                <div className="text-xs text-slate-400">渲染内核</div>
                 <div className="mt-1 text-sm font-semibold text-white">
                   {probe.browserName} {probe.chromiumVersion ? `v${probe.chromiumVersion}` : ''}
                 </div>

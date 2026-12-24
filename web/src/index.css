@@ -14,6 +14,13 @@
     overflow-x: hidden;
   }
 
+  html.vc-mpv-active,
+  html.vc-mpv-active body,
+  html.vc-mpv-active #root {
+    background-color: transparent !important;
+    background: transparent !important;
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;

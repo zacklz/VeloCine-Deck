@@ -249,7 +249,7 @@ function parseBrowserInfo(ua: string): { browserName: string; chromiumVersion: s
   if (chromeMatch) return { browserName: 'Chromium / Chrome', chromiumVersion: chromeMatch[1] };
   if (firefoxMatch) return { browserName: 'Firefox', chromiumVersion: null };
   if (safariMatch) return { browserName: 'Safari / WebKit', chromiumVersion: null };
-  return { browserName: 'WebView / 未知浏览器', chromiumVersion: null };
+  return { browserName: 'Tauri / WebKitGTK 掌机内核', chromiumVersion: null };
 }
 
 export async function runClientCapabilityProbe(): Promise<ClientProbeResult> {
@@ -403,30 +403,30 @@ export function evaluateMediaCompatibility(
 
     if (rangeType.includes('DOVI') || rangeType.includes('DOLBY')) {
       videoUnsupported = true;
-      reasons.push(`片源包含杜比视界 (${v.videoRangeType || 'Dolby Vision'})，浏览器直链播放易偏色或黑屏`);
+      reasons.push(`片源包含杜比视界 (${v.videoRangeType || 'Dolby Vision'})，直链播放可能偏色或黑屏`);
     }
 
     if (codec === 'hevc' || codec === 'h265') {
       if (probe) {
         if (is10Bit && !probe.codecs.hevc10?.supported) {
           videoUnsupported = true;
-          reasons.push('视频为 H.265 10-bit，当前浏览器检测显示不支持直接解码');
+          reasons.push('视频为 H.265 10-bit，当前内核检测显示不支持直接解码');
         } else if (!is10Bit && !probe.codecs.hevc8?.supported) {
           videoUnsupported = true;
-          reasons.push('视频为 H.265 (HEVC)，当前浏览器检测显示不支持直接解码');
+          reasons.push('视频为 H.265 (HEVC)，当前内核检测显示不支持直接解码');
         }
       } else {
-        warnings.push('视频为 H.265 (HEVC)，建议先在首页做解码自检，部分浏览器可能会卡顿');
+        warnings.push('视频为 H.265 (HEVC)，建议优先使用 libmpv 原生硬解');
       }
     } else if (codec === 'av1') {
       if (probe && !probe.codecs.av1?.supported) {
         videoUnsupported = true;
-        reasons.push('视频为 AV1 编码，当前浏览器不支持直接解码');
+        reasons.push('视频为 AV1 编码，当前内核检测不支持直接解码');
       }
     } else if (codec === 'vp9') {
       if (probe && !probe.codecs.vp9?.supported) {
         videoUnsupported = true;
-        reasons.push('视频为 VP9 编码，当前浏览器不支持直接解码');
+        reasons.push('视频为 VP9 编码，当前内核检测不支持直接解码');
       }
     } else if (codec && codec !== 'h264' && codec !== 'avc') {
       videoUnsupported = true;
@@ -464,18 +464,18 @@ export function evaluateMediaCompatibility(
         });
         if (hasFallbackCompatibleAudio) {
           warnings.push(
-            `默认音轨为 ${match.label}，但片源已自带兼容音轨，浏览器直链会自动回退播放（若无声可在播放器内切换「原画 · 仅转音频」）`
+            `默认音轨为 ${match.label}，片源已自带兼容音轨（若无声可切换「原画 · 仅转音频」）`
           );
         } else {
           audioUnsupported = true;
-          reasons.push(`默认音轨为 ${match.label}，浏览器原生直链通常无声音`);
+          reasons.push(`默认音轨为 ${match.label}，若无声请使用 libmpv 原生解码或切兼容模式`);
         }
       }
     }
   }
 
   if (source.container === 'mkv' && probe && probe.codecs.mkv && !probe.codecs.mkv.supported) {
-    warnings.push('浏览器声明不识别 MKV MIME（多数 Chromium 实际可播 H.264+AAC MKV，若失败可切兼容模式）');
+    warnings.push('WebView 未声明支持 MKV MIME（原生 libmpv 可直接硬解播放）');
   }
 
   const mbps = (source.bitrate || 0) / 1_000_000;

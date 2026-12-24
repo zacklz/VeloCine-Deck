@@ -148,7 +148,7 @@ export function TopNav({
             <button
               type="button"
               onClick={onOpenProbe}
-              title="浏览器解码自检"
+              title="解码与链路自检"
               className="vc-btn-glass inline-flex h-9 w-9 items-center justify-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/15 text-sm font-medium text-sky-200 hover:bg-sky-500/25 sm:h-11 sm:w-auto sm:px-3.5"
             >
               <Activity className="h-4 w-4 text-sky-400" />
