@@ -125,7 +125,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
   const heroHasLogo = Boolean(activeHero?.ImageTags?.Logo && !logoFailedIds[activeHero.Id]);
 
   return (
-    <div className="space-y-10 pb-14">
+    <div className="space-y-7 pb-14">
       {/* Cinematic Hero Carousel */}
       {activeHero && (
         <section
@@ -149,7 +149,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
               }
             }
           }}
-          className="relative h-[300px] w-full overflow-hidden bg-slate-950 sm:h-[360px] md:h-[470px]"
+          className="relative h-[300px] w-full overflow-hidden bg-slate-950 sm:h-[360px] md:h-[400px]"
         >
           <SmartImage
             key={activeHero.Id}
@@ -176,7 +176,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                 : null,
             ]}
             alt={activeHero.Name}
-            className="absolute inset-0 h-full w-full object-cover object-center transition duration-700"
+            className="absolute inset-0 h-full w-full object-cover object-top transition duration-700"
             fallback={
               <div className="absolute inset-0 bg-gradient-to-br from-sky-950/40 via-slate-950 to-slate-950" />
             }
@@ -299,7 +299,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
       )}
 
       {/* Shelves Container */}
-      <div className="mx-auto max-w-[1600px] space-y-10 px-4 md:px-8">
+      <div className="mx-auto w-full max-w-[1800px] space-y-10 px-4 md:px-8">
         {/* Emby Libraries with Real Cover Artwork */}
         {views.length > 0 && (
           <HorizontalRow title="我的媒体库" subtitle={`${views.length} 个分区`}>

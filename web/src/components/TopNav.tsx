@@ -53,7 +53,7 @@ export function TopNav({
 
   return (
     <header className="safe-top sticky top-0 z-30 border-b border-white/10 bg-[#090d16]/75 backdrop-blur-2xl">
-      <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3 md:px-8">
+      <div className="mx-auto flex w-full max-w-[1800px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3 md:px-8">
         <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
           {canGoBack ? (
             <>

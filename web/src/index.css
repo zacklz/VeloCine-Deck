@@ -14,6 +14,10 @@
     overflow-x: hidden;
   }
 
+  html.vc-deck-scale {
+    font-size: 19px;
+  }
+
   html.vc-mpv-active,
   html.vc-mpv-active body,
   html.vc-mpv-active #root {

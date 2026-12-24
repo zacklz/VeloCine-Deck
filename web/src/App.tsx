@@ -67,6 +67,9 @@ export function App() {
   } | null>(null);
 
   useEffect(() => {
+    if (isTauriRuntime()) {
+      document.documentElement.classList.add('vc-deck-scale');
+    }
     api
       .getMe()
       .then((res) => {
