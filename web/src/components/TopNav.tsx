@@ -147,7 +147,7 @@ export function TopNav({
             </button>
           )}
 
-          {showProbe && !isTauriRuntime() && (
+          {showProbe && (
             <button
               type="button"
               onClick={onOpenProbe}

@@ -149,7 +149,7 @@ export function ProbeModal({
               <div>
                 <div className="font-semibold text-emerald-300">原生 libmpv 解码引擎已启用</div>
                 <div className="mt-0.5 text-emerald-200/80">
-                  实际播放由内置 libmpv + VA-API 负责，不受 WebKit 界面内核编解码限制；播放中按 R3 可查看实时硬解状态。
+                  实际播放由内置 libmpv + VA-API 硬解引擎驱动；播放中按 R3 可查看实时解码状态。
                 </div>
               </div>
             </div>
