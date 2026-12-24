@@ -1,0 +1,84 @@
+name: Build Linux AppImage
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies (WebKitGTK 4.1 + libmpv)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libmpv-dev \
+            mpv \
+            pkg-config \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file
+
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix web install
+
+      - name: Typecheck & build frontend
+        run: |
+          npm --prefix web run typecheck
+          npm --prefix web run build
+
+      - name: Build Tauri AppImage
+        run: |
+          npx tauri build --bundles appimage
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+
+      - name: Collect AppImage and SHA256
+        run: |
+          ls -la src-tauri/target/release/bundle/appimage/
+          cd src-tauri/target/release/bundle/appimage/
+          sha256sum *.AppImage > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeloCine-Deck-AppImage
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/SHA256SUMS.txt
+          generate_release_notes: true
