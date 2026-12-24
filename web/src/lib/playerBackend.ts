@@ -8,9 +8,11 @@ export interface MpvStatsSnapshot {
   position_sec: number;
   duration_sec: number;
   paused: boolean;
+  eof_reached: boolean;
   volume: number;
   speed: number;
   path: string;
+  embedded: boolean;
 }
 
 export interface IPlayerBackend {

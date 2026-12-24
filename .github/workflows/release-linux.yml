@@ -25,6 +25,11 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install system dependencies (WebKitGTK 4.1 + libmpv)
         run: |
           sudo apt-get update
@@ -46,7 +51,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install
-          npm --prefix web install
+          npm --prefix web ci
 
       - name: Typecheck & build frontend
         run: |
@@ -58,6 +63,21 @@ jobs:
           npx tauri build --bundles appimage
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+
+      - name: Verify libmpv inside AppImage
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/release/bundle/appimage/
+          APPIMAGE=$(ls -1 *.AppImage | head -n1)
+          echo "Inspecting $APPIMAGE"
+          chmod +x "$APPIMAGE"
+          ./"$APPIMAGE" --appimage-extract >/dev/null
+          echo "--- libmpv files inside squashfs-root ---"
+          find squashfs-root -name 'libmpv*' -ls || true
+          echo "--- ldd check on main binary ---"
+          BIN=$(find squashfs-root/usr/bin -maxdepth 1 -type f | head -n1)
+          LD_LIBRARY_PATH="squashfs-root/usr/lib" ldd "$BIN" | grep -E "mpv|not found" || true
+          rm -rf squashfs-root
 
       - name: Collect AppImage and SHA256
         run: |

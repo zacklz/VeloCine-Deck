@@ -3,6 +3,8 @@ import type { DanmuComment, DanmuDisplaySettings } from '../types';
 
 interface DanmuOverlayProps {
   videoRef: RefObject<HTMLVideoElement | null>;
+  externalTimeSec?: number;
+  seekSeq?: number;
   comments: DanmuComment[];
   enabled: boolean;
   playing: boolean;
@@ -44,6 +46,8 @@ function lowerBoundTime(comments: DanmuComment[], targetTime: number): number {
 
 export function DanmuOverlay({
   videoRef,
+  externalTimeSec,
+  seekSeq = 0,
   comments,
   enabled,
   playing,
@@ -60,6 +64,26 @@ export function DanmuOverlay({
   const activeRef = useRef<ActiveDanmu[]>([]);
   const nextIndexRef = useRef(0);
   const lastVideoTimeRef = useRef(0);
+  const extTimeAnchorRef = useRef<{ time: number; ts: number }>({
+    time: externalTimeSec ?? 0,
+    ts: performance.now(),
+  });
+
+  // Sync smooth interpolation anchor whenever external mpv time updates
+  useEffect(() => {
+    if (externalTimeSec === undefined) return;
+    extTimeAnchorRef.current = { time: externalTimeSec, ts: performance.now() };
+  }, [externalTimeSec]);
+
+  const readPlaybackTime = (rate: number): number => {
+    const v = videoRef.current;
+    if (v) return v.currentTime || 0;
+    if (externalTimeSec === undefined) return 0;
+    const anchor = extTimeAnchorRef.current;
+    if (!playing) return anchor.time;
+    const elapsed = Math.max(0, Math.min(1.0, (performance.now() - anchor.ts) / 1000));
+    return anchor.time + elapsed * rate;
+  };
 
   // Keep canvas size synced with container
   useEffect(() => {
@@ -84,7 +108,7 @@ export function DanmuOverlay({
 
   // Reset active pool on seek, disable, or new comment list
   useEffect(() => {
-    const vTime = (videoRef.current?.currentTime || 0) + offsetSec;
+    const vTime = (videoRef.current ? videoRef.current.currentTime : (externalTimeSec ?? 0)) + offsetSec;
     activeRef.current = [];
     nextIndexRef.current = lowerBoundTime(comments, Math.max(0, vTime - 0.5));
     lastVideoTimeRef.current = vTime;
@@ -94,7 +118,7 @@ export function DanmuOverlay({
     if (canvas && ctx && !enabled) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
-  }, [comments, enabled, offsetSec, videoRef]);
+  }, [comments, enabled, offsetSec, videoRef, seekSeq]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -134,7 +158,7 @@ export function DanmuOverlay({
       const mobileScale = width < 640 ? Math.max(0.65, width / 640) : 1;
       const fontPx = Math.round(baseFontPx * mobileScale);
       const lineHeight = Math.round(fontPx * 1.38);
-      const vTime = (videoRef.current?.currentTime || 0) + offsetSec;
+      const vTime = readPlaybackTime(effectiveRate) + offsetSec;
 
       if (vTime < lastVideoTimeRef.current - 1.2) {
         activeRef.current = [];

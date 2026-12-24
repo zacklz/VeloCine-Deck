@@ -198,6 +198,10 @@ export function PlayerOverlay({
   const inputMode = useInputMode();
   const mpvBackend = useMemo(() => createMpvBackend(), []);
   const [mpvStats, setMpvStats] = useState<MpvStatsSnapshot | null>(null);
+  const currentTimeRef = useRef(0);
+  const playingRef = useRef(false);
+  const eofTriggeredRef = useRef(false);
+  const [danmuSeekSeq, setDanmuSeekSeq] = useState(0);
 
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [mediaSources, setMediaSources] = useState<MediaSource[]>([]);
@@ -211,6 +215,8 @@ export function PlayerOverlay({
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  currentTimeRef.current = currentTime;
+  playingRef.current = playing;
   const [duration, setDuration] = useState(0);
   const [bufferedSec, setBufferedSec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<number>(() => {
@@ -618,6 +624,8 @@ export function PlayerOverlay({
       const targetUrl = mode === 'direct' ? source.directStreamUrl : hlsUrl;
       const startSec = seekOnReadyRef.current > 1 ? seekOnReadyRef.current : undefined;
       seekOnReadyRef.current = 0;
+      eofTriggeredRef.current = false;
+      setDanmuSeekSeq((n) => n + 1);
       let cancelled = false;
       mpvBackend
         .load(targetUrl, startSec)
@@ -749,15 +757,31 @@ export function PlayerOverlay({
         kind: 'start',
         itemId: item.Id,
         mediaSourceId: source.id,
-        positionTicks: Math.floor((videoRef.current?.currentTime || 0) * 10_000_000),
+        positionTicks: Math.floor((mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0)) * 10_000_000),
         playMethod,
         playSessionId,
       })
       .catch(() => {});
 
     const timer = window.setInterval(() => {
+      if (videoErrorRef.current) return;
+      if (mpvBackend) {
+        if (currentTimeRef.current <= 0 && !playingRef.current) return;
+        api
+          .reportProgress({
+            kind: 'progress',
+            itemId: item.Id,
+            mediaSourceId: source.id,
+            positionTicks: Math.floor(currentTimeRef.current * 10_000_000),
+            isPaused: !playingRef.current,
+            playMethod,
+            playSessionId,
+          })
+          .catch(() => {});
+        return;
+      }
       const v = videoRef.current;
-      if (!v || videoErrorRef.current || v.error || v.readyState < 2) return;
+      if (!v || v.error || v.readyState < 2) return;
       api
         .reportProgress({
           kind: 'progress',
@@ -773,19 +797,19 @@ export function PlayerOverlay({
 
     return () => {
       window.clearInterval(timer);
-      const v = videoRef.current;
+      const posSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
       api
         .reportProgress({
           kind: 'stop',
           itemId: item.Id,
           mediaSourceId: source.id,
-          positionTicks: Math.floor((v?.currentTime || 0) * 10_000_000),
+          positionTicks: Math.floor(posSec * 10_000_000),
           playMethod,
           playSessionId,
         })
         .catch(() => {});
     };
-  }, [item.Id, source, mode, playSessionId]);
+  }, [item.Id, source, mode, playSessionId, mpvBackend]);
 
   // Stats tick
   useEffect(() => {
@@ -845,8 +869,17 @@ export function PlayerOverlay({
         if (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) {
           setDuration(stats.duration_sec);
         }
-        setPlaying(!stats.paused);
+        setPlaying(!stats.paused && !stats.eof_reached);
         setBuffering(false);
+        if (stats.eof_reached && !eofTriggeredRef.current && stats.duration_sec > 1) {
+          eofTriggeredRef.current = true;
+          endSpeedBoost();
+          if (nextEpisode && onSelectEpisode) {
+            setNextCountdown(5);
+          }
+        } else if (!stats.eof_reached && eofTriggeredRef.current) {
+          eofTriggeredRef.current = false;
+        }
       } catch {
         // ignore transient IPC polling errors
       }
@@ -855,7 +888,7 @@ export function PlayerOverlay({
       active = false;
       window.clearInterval(timer);
     };
-  }, [mpvBackend]);
+  }, [mpvBackend, nextEpisode, onSelectEpisode]);
 
   // Sync subtitle delay to libmpv in native mode
   useEffect(() => {
@@ -891,11 +924,16 @@ export function PlayerOverlay({
       !introAutoSkippedRef.current
     ) {
       const inIntro = currentTime >= introStart - 0.3 && currentTime < introEnd - 1.5;
-      if (inIntro && videoRef.current) {
+      if (inIntro && (mpvBackend || videoRef.current)) {
         introAutoSkippedRef.current = true;
         const fromSec = currentTime;
-        videoRef.current.currentTime = introEnd;
+        if (mpvBackend) {
+          void mpvBackend.seek(introEnd, true);
+        } else if (videoRef.current) {
+          videoRef.current.currentTime = introEnd;
+        }
         setCurrentTime(introEnd);
+        setDanmuSeekSeq((n) => n + 1);
         setIntroUndoToast({ fromSec, toSec: introEnd });
         if (introUndoTimerRef.current) window.clearTimeout(introUndoTimerRef.current);
         introUndoTimerRef.current = window.setTimeout(() => {
@@ -955,6 +993,7 @@ export function PlayerOverlay({
         markManualSeekInIntro(target);
         void mpvBackend.seek(delta, false);
         setCurrentTime(target);
+        setDanmuSeekSeq((n) => n + 1);
         bumpHudActivity();
         return;
       }
@@ -2131,6 +2170,8 @@ export function PlayerOverlay({
       {/* Canvas Danmu Overlay (z-10) */}
       <DanmuOverlay
         videoRef={videoRef}
+        externalTimeSec={mpvBackend ? currentTime : undefined}
+        seekSeq={danmuSeekSeq}
         comments={processedDanmuComments}
         enabled={danmuEnabled && preferences.danmuSourceMode !== 'off'}
         playing={playing}
@@ -2466,7 +2507,9 @@ export function PlayerOverlay({
             </div>
             {mpvStats && (
               <>
-                <div>硬解引擎: libmpv ({mpvStats.hwdec_current || '软解'})</div>
+                <div>
+                  硬解引擎: libmpv ({mpvStats.hwdec_current || '软解'} / {mpvStats.embedded ? '窗口内嵌' : '未绑定WID'})
+                </div>
                 <div>
                   解码/帧率: {mpvStats.video_codec || '?'} · {mpvStats.fps.toFixed(1)} fps
                 </div>
