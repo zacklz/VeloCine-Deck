@@ -302,15 +302,14 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     overlay.show_all();
 
     // Ensure WebView itself uses transparent RGBA background so libmpv shows through underneath
-    let rgba_visual = gtk::prelude::GtkWindowExt::screen(&gtk_win).and_then(|s| s.rgba_visual());
     let _ = webview_window.with_webview(|wv| {
         #[cfg(target_os = "linux")]
         {
             use webkit2gtk::WebViewExt;
             let view = wv.inner();
             view.set_app_paintable(true);
-            if let Some(ref vis) = rgba_visual {
-                view.set_visual(Some(vis));
+            if let Some(vis) = view.screen().and_then(|s| s.rgba_visual()) {
+                view.set_visual(Some(&vis));
             }
             let transparent = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
             view.set_background_color(&transparent);
