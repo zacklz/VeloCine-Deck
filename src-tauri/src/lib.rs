@@ -4,8 +4,9 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_uint, c_void};
 use std::ptr;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, State};
 
 #[cfg(target_os = "linux")]
@@ -727,13 +728,87 @@ fn mpv_get_stats(state: State<MpvState>) -> Result<Option<MpvStats>, String> {
     }))
 }
 
+static KEYBOARD_LAST_OPEN_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "linux")]
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn send_steam_uri(uri: &str) {
+    // Prefer Steam's 32-bit IPC binary directly (~3ms) instead of xdg-open -> steam.sh (~3000ms),
+    // stripping AppImage LD_LIBRARY_PATH so 64-bit bundled libs never interfere with Steam.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let direct_candidates = [
+        format!("{}/.local/share/Steam/ubuntu12_32/steam", home),
+        format!("{}/.steam/root/ubuntu12_32/steam", home),
+    ];
+
+    for bin in &direct_candidates {
+        if !home.is_empty() && std::path::Path::new(bin).is_file() {
+            if std::process::Command::new(bin)
+                .env_remove("LD_LIBRARY_PATH")
+                .env_remove("APPIMAGE")
+                .env_remove("APPDIR")
+                .arg("-ifrunning")
+                .arg(uri)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    // Fallback: /usr/bin/steam -ifrunning, then xdg-open
+    if std::process::Command::new("steam")
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .arg("-ifrunning")
+        .arg(uri)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+    {
+        return;
+    }
+
+    let _ = std::process::Command::new("xdg-open")
+        .env_remove("LD_LIBRARY_PATH")
+        .arg(uri)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 #[tauri::command]
 fn open_steam_keyboard() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("xdg-open")
-            .arg("steam://open/keyboard")
-            .spawn();
+        // Strict 1.2s cooldown so rapid A-button presses never queue duplicate keyboard popups.
+        let now = now_epoch_ms();
+        let prev = KEYBOARD_LAST_OPEN_MS.load(Ordering::Acquire);
+        if now.saturating_sub(prev) < 1200 {
+            return Ok(());
+        }
+        if KEYBOARD_LAST_OPEN_MS
+            .compare_exchange(prev, now, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(());
+        }
+        send_steam_uri("steam://open/keyboard");
     }
     Ok(())
 }
@@ -742,9 +817,8 @@ fn open_steam_keyboard() -> Result<(), String> {
 fn close_steam_keyboard() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("xdg-open")
-            .arg("steam://close/keyboard")
-            .spawn();
+        KEYBOARD_LAST_OPEN_MS.store(0, Ordering::Release);
+        send_steam_uri("steam://close/keyboard");
     }
     Ok(())
 }

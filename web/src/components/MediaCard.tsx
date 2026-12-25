@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Play } from 'lucide-react';
+import { Film, FolderOpen } from 'lucide-react';
 import { getEmbyImageUrl } from '../lib/api';
 import type { EmbyItem } from '../types';
 import { SmartImage } from './SmartImage';
@@ -168,12 +168,6 @@ export function MediaCard({
             ★ {item.CommunityRating.toFixed(1)}
           </div>
         )}
-
-        <div className="absolute inset-0 flex items-center justify-center opacity-0 transition duration-200 group-hover:opacity-100">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-slate-950 shadow-xl">
-            <Play className="ml-0.5 h-5 w-5 fill-current" />
-          </div>
-        </div>
 
         {progress > 0 && progress < 98 && (
           <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-black/60">

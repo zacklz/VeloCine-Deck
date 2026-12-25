@@ -57,6 +57,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const probeServer = async (targetUrl: string) => {
+    if (probingServer) return;
     const cleanTarget = targetUrl.trim();
     if (!cleanTarget) return;
     setProbingServer(true);
@@ -93,6 +94,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     if (!serverUrl.trim()) {
       setError('请输入 Emby 服务器地址');
       return;
@@ -208,9 +210,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               />
               <button
                 type="button"
-                disabled={probingServer || !serverUrl.trim()}
+                aria-busy={probingServer}
                 onClick={() => void probeServer(serverUrl)}
-                className="inline-flex h-14 shrink-0 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/18 px-6 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/28 disabled:opacity-45 md:h-16 md:text-base"
+                className={`inline-flex h-14 shrink-0 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/18 px-6 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/28 md:h-16 md:text-base ${
+                  probingServer || !serverUrl.trim() ? 'opacity-50' : ''
+                }`}
               >
                 {probingServer ? <Loader2 className="h-5 w-5 animate-spin" /> : '检测'}
               </button>
@@ -310,8 +314,10 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
 
           <button
             type="submit"
-            disabled={loading}
-            className="flex h-14 w-full items-center justify-center rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 text-base font-bold text-slate-950 shadow-xl shadow-sky-500/25 transition hover:brightness-110 disabled:opacity-50 md:h-16 md:text-lg"
+            aria-busy={loading}
+            className={`flex h-14 w-full items-center justify-center rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 text-base font-bold text-slate-950 shadow-xl shadow-sky-500/25 transition hover:brightness-110 md:h-16 md:text-lg ${
+              loading ? 'opacity-60 cursor-wait' : ''
+            }`}
           >
             {loading ? '正在登录 Emby...' : '登录进入影院'}
           </button>

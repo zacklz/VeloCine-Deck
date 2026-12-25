@@ -74,6 +74,7 @@ export function ProbeModal({
   if (!open) return null;
 
   const handleRerunClient = async () => {
+    if (probingClient) return;
     setProbingClient(true);
     try {
       const next = await runClientCapabilityProbe();
@@ -84,6 +85,7 @@ export function ProbeModal({
   };
 
   const handleRunLinkDiag = async () => {
+    if (probingLink) return;
     setProbingLink(true);
     setLinkError(null);
     try {
@@ -158,9 +160,12 @@ export function ProbeModal({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              data-autofocus="true"
+              aria-busy={probingClient}
               onClick={handleRerunClient}
-              disabled={probingClient}
-              className="inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+              className={`inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 ${
+                probingClient ? 'opacity-60 cursor-wait' : ''
+              }`}
             >
               <RefreshCw className={`h-4 w-4 ${probingClient ? 'animate-spin' : ''}`} />
               {probingClient ? '检测中...' : '重新检测设备'}
@@ -168,9 +173,11 @@ export function ProbeModal({
 
             <button
               type="button"
+              aria-busy={probingLink}
               onClick={handleRunLinkDiag}
-              disabled={probingLink}
-              className="inline-flex h-11 items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              className={`inline-flex h-11 items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/25 ${
+                probingLink ? 'opacity-60 cursor-wait' : ''
+              }`}
             >
               <Wifi className={`h-4 w-4 ${probingLink ? 'animate-pulse' : ''}`} />
               {probingLink ? '正在实测 Emby / STRM 直链...' : '开始实测直链链路'}

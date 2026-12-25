@@ -44,16 +44,30 @@ export function isTauriRuntime(): boolean {
   return getTauriInvoke() !== null;
 }
 
+let lastOpenKeyboardAt = 0;
+let steamKeyboardRequested = false;
+
 export async function openSteamKeyboard(): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;
+  const now = Date.now();
+  if (now - lastOpenKeyboardAt < 900) return;
+  lastOpenKeyboardAt = now;
+  steamKeyboardRequested = true;
   await invoke('open_steam_keyboard').catch(() => {});
 }
 
 export async function closeSteamKeyboard(): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;
+  lastOpenKeyboardAt = 0;
+  steamKeyboardRequested = false;
   await invoke('close_steam_keyboard').catch(() => {});
+}
+
+export async function closeSteamKeyboardIfOpen(): Promise<void> {
+  if (!steamKeyboardRequested) return;
+  await closeSteamKeyboard();
 }
 
 export function createMpvBackend(): IPlayerBackend | null {

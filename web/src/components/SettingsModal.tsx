@@ -111,6 +111,7 @@ export function SettingsModal({
   if (!open) return null;
 
   const handleTestDanmu = async () => {
+    if (testingDanmu) return;
     setTestingDanmu(true);
     setDanmuTestResult(null);
     try {
@@ -132,6 +133,7 @@ export function SettingsModal({
   };
 
   const handleSave = async () => {
+    if (saving) return;
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(false);
@@ -501,9 +503,11 @@ export function SettingsModal({
 
                   <button
                     type="button"
+                    aria-busy={testingDanmu}
                     onClick={handleTestDanmu}
-                    disabled={testingDanmu}
-                    className="vc-btn-glass inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    className={`vc-btn-glass inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 ${
+                      testingDanmu ? 'opacity-60 cursor-wait' : ''
+                    }`}
                   >
                     {testingDanmu ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -919,12 +923,14 @@ export function SettingsModal({
                   <span>{serverName || 'Emby 影库'}</span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-                      isCustomServer
-                        ? 'bg-amber-500/15 text-amber-300'
-                        : 'bg-sky-500/15 text-sky-300'
+                      isTauriRuntime()
+                        ? 'bg-sky-500/15 text-sky-300'
+                        : isCustomServer
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-sky-500/15 text-sky-300'
                     }`}
                   >
-                    {isCustomServer ? '第三方服务器' : '默认服务器'}
+                    {isTauriRuntime() ? '直连模式' : isCustomServer ? '第三方服务器' : '默认服务器'}
                   </span>
                 </div>
                 {isCustomServer && serverUrl && (
@@ -965,9 +971,11 @@ export function SettingsModal({
             </button>
             <button
               type="button"
+              aria-busy={saving}
               onClick={handleSave}
-              disabled={saving}
-              className="vc-btn-primary inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+              className={`vc-btn-primary inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-bold text-slate-950 hover:bg-sky-400 ${
+                saving ? 'opacity-60 cursor-wait' : ''
+              }`}
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               <span>{saving ? '保存中...' : '保存设置'}</span>

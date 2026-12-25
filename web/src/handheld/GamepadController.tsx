@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { triggerTopBack } from '../lib/backNav';
-import { closeSteamKeyboard } from '../lib/playerBackend';
+import { closeSteamKeyboard, closeSteamKeyboardIfOpen } from '../lib/playerBackend';
 import {
   activateFocusedElement,
   adjustFocusedRange,
@@ -71,8 +71,9 @@ export function GamepadController({
     };
   }, []);
 
-  // Re-focus primary target when switching pages or opening/closing global modals in gamepad mode
+  // Close any open virtual keyboard & re-focus primary target when switching pages/modals
   useEffect(() => {
+    void closeSteamKeyboardIfOpen();
     if (playerOpen) return;
     if (document.documentElement.dataset.inputMode !== 'gamepad') return;
     const t = window.setTimeout(() => {
