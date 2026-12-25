@@ -62,11 +62,15 @@ export function focusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
   try {
     el.focus({ preventScroll: true });
-    el.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: 'smooth',
-    });
+    if (el.dataset.scrollTop === 'true' || el.closest('[data-scroll-top="true"]') || el.closest('header')) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      el.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: 'smooth',
+      });
+    }
     return true;
   } catch {
     return false;
@@ -216,10 +220,11 @@ export function jumpInHorizontalRow(dir: -1 | 1, step = 4): boolean {
  * Click the currently focused element (A button).
  */
 export function activateFocusedElement(): boolean {
-  const scope = getActiveFocusScope();
+  const candidates = getActiveFocusCandidates();
   const active = document.activeElement as HTMLElement | null;
-  if (!active || !scope?.contains(active) || !isVisible(active)) {
-    return focusFirstInScope(scope);
+  if (!active || !candidates.includes(active) || !isVisible(active)) {
+    const preferred = candidates.find((el) => el.dataset.autofocus === 'true');
+    return focusElement(preferred || candidates[0] || null);
   }
   const tag = active.tagName.toLowerCase();
   if (tag === 'select') {

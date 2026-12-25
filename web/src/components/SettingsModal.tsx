@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { isTauriRuntime } from '../lib/playerBackend';
 import { usePwaInstall } from '../lib/pwa';
 import {
   PLAYBACK_SPEED_OPTIONS,
@@ -372,37 +373,36 @@ export function SettingsModal({
                 <span>弹幕接口与内容过滤</span>
               </div>
               <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                跨设备同步
+                {isTauriRuntime() ? '本地配置' : '跨设备同步'}
               </span>
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className={`grid gap-2 ${isTauriRuntime() ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
               {(
                 [
+                  ...(!isTauriRuntime()
+                    ? [
+                        {
+                          value: 'server' as DanmuSourceMode,
+                          title: '跟随服务器默认',
+                          badge: serverDefaults.danmuConfigured ? '已配置' : '未配置',
+                          badgeOk: serverDefaults.danmuConfigured,
+                        },
+                      ]
+                    : []),
                   {
-                    value: 'server',
-                    title: '跟随服务器默认',
-                    badge: serverDefaults.danmuConfigured ? '已配置' : '未配置',
-                    badgeOk: serverDefaults.danmuConfigured,
-                  },
-                  {
-                    value: 'custom',
+                    value: 'custom' as DanmuSourceMode,
                     title: '自定义弹幕 API',
                     badge: '个人独立源',
                     badgeOk: true,
                   },
                   {
-                    value: 'off',
+                    value: 'off' as DanmuSourceMode,
                     title: '关闭弹幕功能',
                     badge: '不拉取弹幕',
                     badgeOk: false,
                   },
-                ] as Array<{
-                  value: DanmuSourceMode;
-                  title: string;
-                  badge: string;
-                  badgeOk: boolean;
-                }>
+                ]
               ).map((opt) => {
                 const active = draftPrefs.danmuSourceMode === opt.value;
                 return (
@@ -857,7 +857,8 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* Section 4: PWA Install */}
+          {/* Section 4: PWA Install (browser only) */}
+          {!isTauriRuntime() && (
           <section className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -899,6 +900,7 @@ export function SettingsModal({
               </p>
             )}
           </section>
+          )}
 
           {/* Section 5: Account & Connected Server */}
           <section className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">

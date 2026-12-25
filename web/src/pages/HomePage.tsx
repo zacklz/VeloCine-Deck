@@ -151,6 +151,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
               }
             }
           }}
+          data-scroll-top="true"
           className="relative h-[340px] w-full scroll-mt-24 overflow-hidden bg-slate-950 sm:h-[420px] md:h-[clamp(480px,54vh,620px)]"
         >
           <SmartImage
@@ -244,6 +245,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                 <button
                   type="button"
                   data-autofocus="true"
+                  data-scroll-top="true"
                   onClick={() => onSelectItem(activeHero)}
                   className="vc-btn-primary inline-flex h-12 scroll-mt-28 items-center gap-2 rounded-2xl bg-white px-6 text-sm font-bold text-slate-950 shadow-xl"
                 >
@@ -252,6 +254,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
                 </button>
                 <button
                   type="button"
+                  data-scroll-top="true"
                   onClick={() => onSelectItem(activeHero)}
                   className="vc-btn-glass inline-flex h-12 items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-5 text-sm font-semibold text-white backdrop-blur-md"
                 >

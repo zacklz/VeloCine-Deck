@@ -544,6 +544,9 @@ export function PlayerOverlay({
     danmuEnabled,
   ]);
 
+  // In mpv direct mode, audio tracks switch live via mpvBackend.setTrack without restarting loadfile.
+  const hlsAudioReloadKey = mpvBackend && mode === 'direct' ? undefined : selectedAudioIdx;
+
   // Attach media stream whenever source / mode / audio / burnSub changes
   useEffect(() => {
     const video = videoRef.current;
@@ -689,7 +692,7 @@ export function PlayerOverlay({
     } else {
       setVideoError('当前环境不支持 MSE / HLS 播放');
     }
-  }, [source, mode, selectedAudioIdx, burnSubIdx, item.Id]);
+  }, [source, mode, hlsAudioReloadKey, burnSubIdx, item.Id]);
 
   // Load selected text subtitle VTT
   useEffect(() => {
@@ -709,7 +712,7 @@ export function PlayerOverlay({
     setSubLoading(true);
     setSubError(null);
 
-    fetch(sub.vttUrl, { credentials: 'include' })
+    fetch(sub.vttUrl)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
@@ -900,6 +903,38 @@ export function PlayerOverlay({
     };
   }, [mpvBackend, nextEpisode, onSelectEpisode]);
 
+  // Sync audio & graphical subtitle tracks directly to libmpv without restarting playback
+  useEffect(() => {
+    if (!mpvBackend || !source || mode !== 'direct') return;
+    if (selectedAudioIdx === undefined) return;
+    const audioPos = source.audioStreams.findIndex((a) => a.index === selectedAudioIdx);
+    if (audioPos >= 0) {
+      void mpvBackend.setTrack('audio', audioPos + 1);
+    }
+  }, [mpvBackend, source, mode, selectedAudioIdx]);
+
+  useEffect(() => {
+    if (!mpvBackend || !source || mode !== 'direct') return;
+    if (selectedSubIdx === null) {
+      void mpvBackend.setTrack('sub', null);
+      return;
+    }
+    const subPos = source.subtitleStreams.findIndex((s) => s.index === selectedSubIdx);
+    const sub = subPos >= 0 ? source.subtitleStreams[subPos] : null;
+    if (!sub) {
+      void mpvBackend.setTrack('sub', null);
+      return;
+    }
+    // Use mpv native renderer for graphical/PGS/VobSub tracks; disable mpv sid when HTML VTT renders text subtitles to prevent double subtitles
+    if (sub.isGraphical && !sub.isExternal) {
+      const embeddedSubs = source.subtitleStreams.filter((s) => !s.isExternal);
+      const mpvSid = embeddedSubs.findIndex((s) => s.index === selectedSubIdx) + 1;
+      void mpvBackend.setTrack('sub', mpvSid > 0 ? mpvSid : null);
+    } else {
+      void mpvBackend.setTrack('sub', null);
+    }
+  }, [mpvBackend, source, mode, selectedSubIdx]);
+
   // Sync subtitle delay to libmpv in native mode
   useEffect(() => {
     if (!mpvBackend) return;
@@ -995,28 +1030,40 @@ export function PlayerOverlay({
     }
   }, []);
 
+  const seekAbsolute = useCallback(
+    (targetSec: number) => {
+      const maxDur = durationRef.current || videoRef.current?.duration || 0;
+      const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSec) : targetSec);
+      markManualSeekInIntro(clamped);
+      if (mpvBackend) {
+        void mpvBackend.seek(clamped, true);
+        setDanmuSeekSeq((n) => n + 1);
+      } else if (videoRef.current) {
+        videoRef.current.currentTime = clamped;
+      }
+      currentTimeRef.current = clamped;
+      setCurrentTime(clamped);
+    },
+    [mpvBackend, markManualSeekInIntro]
+  );
+
   const seekBy = useCallback(
     (delta: number) => {
-      if (mpvBackend) {
-        const maxDur = durationRef.current || 0;
-        const target = Math.max(0, maxDur > 0 ? Math.min(maxDur, currentTime + delta) : currentTime + delta);
-        markManualSeekInIntro(target);
-        void mpvBackend.seek(delta, false);
-        setCurrentTime(target);
-        setDanmuSeekSeq((n) => n + 1);
-        bumpHudActivity();
-        return;
-      }
-      const v = videoRef.current;
-      if (!v) return;
-      const maxDur = durationRef.current || v.duration || 0;
-      const target = Math.max(0, Math.min(maxDur || v.currentTime + delta, v.currentTime + delta));
+      const baseSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
+      const maxDur = durationRef.current || videoRef.current?.duration || 0;
+      const target = Math.max(0, maxDur > 0 ? Math.min(maxDur, baseSec + delta) : baseSec + delta);
       markManualSeekInIntro(target);
-      v.currentTime = target;
+      if (mpvBackend) {
+        void mpvBackend.seek(delta, false);
+        setDanmuSeekSeq((n) => n + 1);
+      } else if (videoRef.current) {
+        videoRef.current.currentTime = target;
+      }
+      currentTimeRef.current = target;
       setCurrentTime(target);
       bumpHudActivity();
     },
-    [mpvBackend, currentTime, bumpHudActivity, markManualSeekInIntro]
+    [mpvBackend, bumpHudActivity, markManualSeekInIntro]
   );
 
   const applyVolume = useCallback(
@@ -1065,9 +1112,9 @@ export function PlayerOverlay({
   }, [mpvBackend, clearOsd]);
 
   const switchModePreserveTime = (nextMode: PlayerMode, burnSub: number | null = null) => {
-    const v = videoRef.current;
-    if (v && Number.isFinite(v.currentTime) && v.currentTime > 1) {
-      seekOnReadyRef.current = v.currentTime;
+    const curSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
+    if (Number.isFinite(curSec) && curSec > 1) {
+      seekOnReadyRef.current = curSec;
     }
     setBurnSubIdx(burnSub);
     setMode(nextMode);
@@ -1075,9 +1122,9 @@ export function PlayerOverlay({
   };
 
   const switchMediaSource = (nextSrc: MediaSource) => {
-    const v = videoRef.current;
-    if (v && Number.isFinite(v.currentTime) && v.currentTime > 1) {
-      seekOnReadyRef.current = v.currentTime;
+    const curSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
+    if (Number.isFinite(curSec) && curSec > 1) {
+      seekOnReadyRef.current = curSec;
     }
     setSource(nextSrc);
     const prefAudio = pickPreferredAudio(
@@ -1248,7 +1295,7 @@ export function PlayerOverlay({
       // ignore if browser refuses capture
     }
 
-    const v = videoRef.current;
+    const curSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
     gestureRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -1256,8 +1303,8 @@ export function PlayerOverlay({
       lastX: e.clientX,
       startTime: Date.now(),
       mode: 'pending',
-      initialVideoTime: v?.currentTime || 0,
-      pendingSeekTime: v?.currentTime || 0,
+      initialVideoTime: curSec,
+      pendingSeekTime: curSec,
       initialVolume: volumeRef.current,
       initialBrightness: brightnessRef.current,
     };
@@ -1267,8 +1314,8 @@ export function PlayerOverlay({
       longPressTimerRef.current = window.setTimeout(() => {
         const g = gestureRef.current;
         if (!g || g.mode !== 'pending') return;
-        const vid = videoRef.current;
-        if (!vid || vid.paused) return;
+        const isCurrentlyPlaying = mpvBackend ? playingRef.current : Boolean(videoRef.current && !videoRef.current.paused);
+        if (!isCurrentlyPlaying) return;
         g.mode = 'speed_boost';
         g.boostStartX = g.lastX;
         const boost = playbackRateRef.current >= 2 ? 3 : 2;
@@ -1276,7 +1323,11 @@ export function PlayerOverlay({
         isSpeedBoostingRef.current = true;
         currentBoostRateRef.current = boost;
         setSpeedBoostRate(boost);
-        vid.playbackRate = boost;
+        if (mpvBackend) {
+          void mpvBackend.setSpeed(boost);
+        } else if (videoRef.current) {
+          videoRef.current.playbackRate = boost;
+        }
       }, 450);
     }
   };
@@ -1303,7 +1354,9 @@ export function PlayerOverlay({
       if (nextRate !== currentBoostRateRef.current) {
         currentBoostRateRef.current = nextRate;
         setSpeedBoostRate(nextRate);
-        if (videoRef.current) {
+        if (mpvBackend) {
+          void mpvBackend.setSpeed(nextRate);
+        } else if (videoRef.current) {
           videoRef.current.playbackRate = nextRate;
         }
       }
@@ -1410,10 +1463,8 @@ export function PlayerOverlay({
     }
 
     if (g.mode === 'seek') {
-      if (!cancelled && videoRef.current) {
-        markManualSeekInIntro(g.pendingSeekTime);
-        videoRef.current.currentTime = g.pendingSeekTime;
-        setCurrentTime(g.pendingSeekTime);
+      if (!cancelled && (mpvBackend || videoRef.current)) {
+        seekAbsolute(g.pendingSeekTime);
       }
       flashOsd(
         {
@@ -1627,11 +1678,11 @@ export function PlayerOverlay({
 
         // Left Stick horizontal -> smooth shuttle seek preview, commit on release
         if (Math.abs(axes.lx) > 0.28) {
-          const v = videoRef.current;
-          const maxDur = durationRef.current || v?.duration || 0;
-          if (v && maxDur > 0) {
+          const maxDur = durationRef.current || videoRef.current?.duration || 0;
+          const baseSec = mpvBackend ? currentTimeRef.current : (videoRef.current?.currentTime || 0);
+          if ((mpvBackend || videoRef.current) && maxDur > 0) {
             if (!stickShuttleRef.current?.active) {
-              stickShuttleRef.current = { active: true, targetSec: v.currentTime };
+              stickShuttleRef.current = { active: true, targetSec: baseSec };
             }
             const speedSecPerSec = 12 + Math.pow(Math.abs(axes.lx), 2) * 95;
             const nextSec = Math.max(
@@ -1654,9 +1705,7 @@ export function PlayerOverlay({
         } else if (stickShuttleRef.current?.active) {
           const target = stickShuttleRef.current.targetSec;
           stickShuttleRef.current = null;
-          markManualSeekInIntro(target);
-          if (videoRef.current) videoRef.current.currentTime = target;
-          setCurrentTime(target);
+          seekAbsolute(target);
           flashOsd({ kind: 'tap', label: `已跳转 ${formatSeconds(target)}`, icon: 'seek_fwd' }, 700);
         }
       }
@@ -1666,7 +1715,7 @@ export function PlayerOverlay({
 
     raf = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(raf);
-  }, [drawer, showHud, videoError, applyBrightness, flashOsd, markManualSeekInIntro]);
+  }, [drawer, showHud, videoError, mpvBackend, applyBrightness, flashOsd, seekAbsolute]);
 
   // Gamepad controls for PlayerOverlay (SteamOS / Steam Deck blind-op)
   useGamepadHandler((e) => {
@@ -1694,16 +1743,14 @@ export function PlayerOverlay({
         }
         setIntroUndoToast(null);
         setIntroPromptDismissed(false);
-        if (videoRef.current) videoRef.current.currentTime = backSec;
-        setCurrentTime(backSec);
+        seekAbsolute(backSec);
         flashOsd({ kind: 'tap', label: '已撤销跳过片头', icon: 'seek_back' }, 900);
         return;
       }
       if (manualSkipIntroVisible && markers?.introEndSec !== undefined) {
         const target = markers.introEndSec;
         introAutoSkippedRef.current = true;
-        if (videoRef.current) videoRef.current.currentTime = target;
-        setCurrentTime(target);
+        seekAbsolute(target);
         flashOsd({ kind: 'tap', label: `已跳过片头 · ${formatSeconds(target)}`, icon: 'seek_fwd' }, 900);
         return;
       }
@@ -1786,7 +1833,11 @@ export function PlayerOverlay({
         isSpeedBoostingRef.current = true;
         currentBoostRateRef.current = boost;
         setSpeedBoostRate(boost);
-        if (videoRef.current) videoRef.current.playbackRate = boost;
+        if (mpvBackend) {
+          void mpvBackend.setSpeed(boost);
+        } else if (videoRef.current) {
+          videoRef.current.playbackRate = boost;
+        }
         flashOsd({ kind: 'speed_boost', label: `${boost}x 临时加速`, subLabel: '松开 RT 恢复', icon: 'speed' }, 0);
         return true;
       }
@@ -2370,10 +2421,7 @@ export function PlayerOverlay({
               }
               setIntroUndoToast(null);
               setIntroPromptDismissed(false);
-              if (videoRef.current) {
-                videoRef.current.currentTime = backSec;
-              }
-              setCurrentTime(backSec);
+              seekAbsolute(backSec);
             }}
             className="h-8 rounded-lg bg-white/15 px-3 font-semibold text-white hover:bg-white/25"
           >
@@ -2408,10 +2456,7 @@ export function PlayerOverlay({
               onClick={() => {
                 const target = markers.introEndSec!;
                 introAutoSkippedRef.current = true;
-                if (videoRef.current) {
-                  videoRef.current.currentTime = target;
-                }
-                setCurrentTime(target);
+                seekAbsolute(target);
               }}
               className="inline-flex h-12 items-center gap-2 rounded-2xl border border-sky-400/50 bg-[#0f172a]/92 px-5 text-sm font-bold text-white shadow-2xl backdrop-blur-xl transition hover:bg-sky-500 hover:text-slate-950 active:scale-95"
             >
@@ -2708,9 +2753,7 @@ export function PlayerOverlay({
               value={Math.min(currentTime, duration || 100)}
               onChange={(e) => {
                 const target = Number(e.target.value);
-                markManualSeekInIntro(target);
-                setCurrentTime(target);
-                if (videoRef.current) videoRef.current.currentTime = target;
+                seekAbsolute(target);
                 bumpHudActivity();
               }}
               className="h-2.5 w-full cursor-pointer accent-sky-400"

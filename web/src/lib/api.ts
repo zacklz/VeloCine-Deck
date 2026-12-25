@@ -83,10 +83,12 @@ function loadPreferences(): UserPreferences {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return { ...DEFAULT_USER_PREFERENCES, danmuSourceMode: 'custom' };
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+    const normalizedDanmuMode =
+      parsed.danmuSourceMode === 'off' ? 'off' : 'custom';
     return {
       ...DEFAULT_USER_PREFERENCES,
-      danmuSourceMode: 'custom',
       ...parsed,
+      danmuSourceMode: normalizedDanmuMode,
     };
   } catch {
     return { ...DEFAULT_USER_PREFERENCES, danmuSourceMode: 'custom' };
@@ -522,23 +524,52 @@ export const api = {
 
   getPlaybackInfo: async (itemId: string) => {
     const s = requireSession();
-    const res = await embyFetch<{ PlaySessionId?: string; MediaSources?: any[] }>(
-      `/emby/Items/${encodeURIComponent(itemId)}/PlaybackInfo?UserId=${encodeURIComponent(s.userId)}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          DeviceProfile: {
-            MaxStreamingBitrate: 140_000_000,
-            DirectPlayProfiles: [{ Type: 'Video' }],
-          },
-        }),
-      }
-    );
+    const [res, itemChapters] = await Promise.all([
+      embyFetch<{ PlaySessionId?: string; MediaSources?: any[] }>(
+        `/emby/Items/${encodeURIComponent(itemId)}/PlaybackInfo?UserId=${encodeURIComponent(s.userId)}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            DeviceProfile: {
+              MaxStreamingBitrate: 140_000_000,
+              DirectPlayProfiles: [{ Type: 'Video' }],
+            },
+          }),
+        }
+      ),
+      embyFetch<{ Chapters?: Array<{ MarkerType?: string; StartPositionTicks?: number; Name?: string }> }>(
+        `/emby/Users/${encodeURIComponent(s.userId)}/Items/${encodeURIComponent(itemId)}?Fields=Chapters`
+      ).catch(() => null),
+    ]);
     const sources = (res.MediaSources || []).map((ms) => mapEmbyMediaSource(itemId, ms, s));
+    let markers: MediaMarkers | null = null;
+    const chapters = itemChapters?.Chapters;
+    if (Array.isArray(chapters) && chapters.length > 0) {
+      const m: MediaMarkers = {};
+      for (const ch of chapters) {
+        const sec = typeof ch.StartPositionTicks === 'number' ? ch.StartPositionTicks / 10_000_000 : undefined;
+        if (sec === undefined) continue;
+        const mt = (ch.MarkerType || '').toLowerCase();
+        const name = (ch.Name || '').toLowerCase();
+        if (mt === 'introstart' || (!mt && /^(intro|片头|op)\b/.test(name))) {
+          if (m.introStartSec === undefined) m.introStartSec = sec;
+        } else if (mt === 'introend') {
+          if (m.introEndSec === undefined) m.introEndSec = sec;
+        } else if (mt === 'creditsstart' || (!mt && /^(credits|outro|片尾|ed)\b/.test(name))) {
+          if (m.creditsStartSec === undefined) m.creditsStartSec = sec;
+        }
+      }
+      if (
+        (m.introStartSec !== undefined && m.introEndSec !== undefined && m.introEndSec > m.introStartSec) ||
+        m.creditsStartSec !== undefined
+      ) {
+        markers = m;
+      }
+    }
     return {
       playSessionId: res.PlaySessionId || `${Date.now()}`,
       mediaSources: sources,
-      markers: null as MediaMarkers | null,
+      markers,
     };
   },
 
@@ -636,7 +667,11 @@ export const api = {
   },
 
   updatePreferences: async (patch: Partial<UserPreferences>) => {
-    const next: UserPreferences = { ...loadPreferences(), ...patch, danmuSourceMode: 'custom' };
+    const merged = { ...loadPreferences(), ...patch };
+    const next: UserPreferences = {
+      ...merged,
+      danmuSourceMode: merged.danmuSourceMode === 'off' ? 'off' : 'custom',
+    };
     savePreferences(next);
     const serverDefaults: ServerDefaults = {
       danmuConfigured: Boolean(next.customDanmuApiUrl?.trim()),
@@ -761,9 +796,21 @@ export const api = {
   },
 
   updateItemMetadata: async (itemId: string, patch: EditableMetadataPatch) => {
+    const s = requireSession();
+    // Emby POST /Items/{Id} requires the full BaseItemDto; fetch existing item and merge patch safely.
+    const existing = await embyFetch<Record<string, any>>(
+      `/emby/Users/${encodeURIComponent(s.userId)}/Items/${encodeURIComponent(itemId)}`
+    );
+    const merged = {
+      ...existing,
+      ...patch,
+      ProviderIds: patch.ProviderIds
+        ? { ...(existing?.ProviderIds || {}), ...patch.ProviderIds }
+        : existing?.ProviderIds,
+    };
     await embyFetch(`/emby/Items/${encodeURIComponent(itemId)}`, {
       method: 'POST',
-      body: JSON.stringify(patch),
+      body: JSON.stringify(merged),
     });
     return { ok: true };
   },
@@ -939,8 +986,27 @@ export const api = {
   },
 
   getAdminSessions: async () => {
-    const sessions = await embyFetch<AdminSessionItem[]>('/emby/Sessions');
-    return { sessions: Array.isArray(sessions) ? sessions : [] };
+    const raw = await embyFetch<any[]>('/emby/Sessions');
+    const sessions: AdminSessionItem[] = (Array.isArray(raw) ? raw : []).map((sess) => ({
+      id: sess?.Id || '',
+      userName: sess?.UserName || '访客',
+      client: sess?.Client || '',
+      deviceName: sess?.DeviceName || '',
+      appVersion: sess?.ApplicationVersion || '',
+      lastActivityDate: sess?.LastActivityDate || '',
+      nowPlaying: sess?.NowPlayingItem
+        ? {
+            name: sess.NowPlayingItem.Name || '',
+            seriesName: sess.NowPlayingItem.SeriesName || '',
+            type: sess.NowPlayingItem.Type || '',
+            playMethod: sess?.PlayState?.PlayMethod || 'DirectPlay',
+            positionTicks: Number(sess?.PlayState?.PositionTicks || 0),
+            runTimeTicks: Number(sess.NowPlayingItem.RunTimeTicks || 0),
+            isPaused: Boolean(sess?.PlayState?.IsPaused),
+          }
+        : null,
+    }));
+    return { sessions };
   },
 
   stopAdminSession: async (sessionId: string) => {
@@ -949,8 +1015,13 @@ export const api = {
   },
 
   getAdminLogs: async () => {
-    const logs = await embyFetch<AdminLogFile[]>('/emby/System/Logs');
-    return { logs: Array.isArray(logs) ? logs : [] };
+    const raw = await embyFetch<any[]>('/emby/System/Logs');
+    const logs: AdminLogFile[] = (Array.isArray(raw) ? raw : []).map((l) => ({
+      name: l?.Name || '',
+      dateModified: l?.DateModified || '',
+      size: Number(l?.Size || 0),
+    }));
+    return { logs };
   },
 
   getAdminLogContent: async (name: string) => {

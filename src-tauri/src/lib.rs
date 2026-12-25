@@ -1,15 +1,19 @@
 use serde::Serialize;
+use std::cell::RefCell;
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int, c_uint, c_void};
 use std::ptr;
-use std::sync::Mutex;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
 
-// Minimal stable C ABI bindings for libmpv (identical across libmpv.so.1 and libmpv.so.2).
-// Avoids libmpv2 crate's strict client API VersionMismatch error on Ubuntu 22.04 (libmpv1).
+// Minimal stable C ABI bindings for libmpv + render_gl (identical across libmpv.so.1 and libmpv.so.2).
+// Uses vo=libmpv + mpv_render_context into GtkGLArea so GTK3 itself composites video underneath
+// the transparent WebKitGTK HUD/danmu overlay (works on X11, XWayland, Wayland, and Gamescope).
 #[link(name = "mpv")]
 extern "C" {
     fn mpv_create() -> *mut c_void;
@@ -20,10 +24,138 @@ extern "C" {
     fn mpv_free(data: *mut c_void);
     fn mpv_command(ctx: *mut c_void, args: *const *const c_char) -> c_int;
     fn mpv_error_string(error: c_int) -> *const c_char;
+
+    fn mpv_render_context_create(
+        res: *mut *mut c_void,
+        mpv: *mut c_void,
+        params: *mut MpvRenderParam,
+    ) -> c_int;
+    fn mpv_render_context_set_update_callback(
+        ctx: *mut c_void,
+        callback: Option<unsafe extern "C" fn(*mut c_void)>,
+        callback_ctx: *mut c_void,
+    );
+    fn mpv_render_context_update(ctx: *mut c_void) -> u64;
+    fn mpv_render_context_render(ctx: *mut c_void, params: *mut MpvRenderParam) -> c_int;
+    fn mpv_render_context_report_swap(ctx: *mut c_void);
+    fn mpv_render_context_free(ctx: *mut c_void);
+}
+
+#[repr(C)]
+struct MpvRenderParam {
+    param_type: c_int,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvOpenGLInitParams {
+    get_proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    get_proc_address_ctx: *mut c_void,
+    extra_exts: *const c_char,
+}
+
+#[repr(C)]
+struct MpvOpenGLFbo {
+    fbo: c_int,
+    w: c_int,
+    h: c_int,
+    internal_format: c_int,
+}
+
+const MPV_RENDER_PARAM_INVALID: c_int = 0;
+const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
+const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
+const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
+const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+
+static NEED_RENDER: AtomicBool = AtomicBool::new(false);
+static RENDER_CTX_READY: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn on_mpv_render_update(_ctx: *mut c_void) {
+    NEED_RENDER.store(true, Ordering::Release);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+
+    // 1. Try eglGetProcAddress (Wayland / X11 EGL / Gamescope)
+    let egl_name = b"eglGetProcAddress\0";
+    let egl_sym = libc::dlsym(libc::RTLD_DEFAULT, egl_name.as_ptr() as *const c_char);
+    if !egl_sym.is_null() {
+        let egl_fn: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+            std::mem::transmute(egl_sym);
+        let p = egl_fn(name);
+        if !p.is_null() {
+            return p;
+        }
+    }
+
+    // 2. Try glXGetProcAddressARB (X11 GLX)
+    let glx_name = b"glXGetProcAddressARB\0";
+    let glx_sym = libc::dlsym(libc::RTLD_DEFAULT, glx_name.as_ptr() as *const c_char);
+    if !glx_sym.is_null() {
+        let glx_fn: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+            std::mem::transmute(glx_sym);
+        let p = glx_fn(name);
+        if !p.is_null() {
+            return p;
+        }
+    }
+
+    // 3. Fallback to dlsym on current process (libepoxy / libGL)
+    libc::dlsym(libc::RTLD_DEFAULT, name)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn gl_get_current_fbo() -> c_int {
+    const GL_FRAMEBUFFER_BINDING: c_uint = 0x8CA6;
+    let name = b"glGetIntegerv\0";
+    let sym = gl_get_proc_address(ptr::null_mut(), name.as_ptr() as *const c_char);
+    if sym.is_null() {
+        return 0;
+    }
+    let gl_get_integerv: unsafe extern "C" fn(c_uint, *mut c_int) = std::mem::transmute(sym);
+    let mut fbo: c_int = 0;
+    gl_get_integerv(GL_FRAMEBUFFER_BINDING, &mut fbo);
+    fbo
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn gl_clear_black() {
+    const GL_COLOR_BUFFER_BIT: c_uint = 0x0000_4000;
+    let cc_sym = gl_get_proc_address(ptr::null_mut(), b"glClearColor\0".as_ptr() as *const c_char);
+    let cl_sym = gl_get_proc_address(ptr::null_mut(), b"glClear\0".as_ptr() as *const c_char);
+    if !cc_sym.is_null() && !cl_sym.is_null() {
+        let gl_clear_color: unsafe extern "C" fn(f32, f32, f32, f32) = std::mem::transmute(cc_sym);
+        let gl_clear: unsafe extern "C" fn(c_uint) = std::mem::transmute(cl_sym);
+        gl_clear_color(0.0, 0.0, 0.0, 1.0);
+        gl_clear(GL_COLOR_BUFFER_BIT);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn append_gl_log(line: &str) {
+    if let Ok(home) = std::env::var("HOME") {
+        let dir = format!("{home}/.cache/velocine-deck");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(format!("{dir}/mpv-gl.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "{line}");
+        }
+    }
 }
 
 pub struct MpvHandle(*mut c_void);
 unsafe impl Send for MpvHandle {}
+unsafe impl Sync for MpvHandle {}
 
 impl Drop for MpvHandle {
     fn drop(&mut self) {
@@ -48,7 +180,7 @@ fn mpv_err(code: c_int) -> String {
 }
 
 impl MpvHandle {
-    fn new(wid: Option<i64>) -> Result<Self, String> {
+    fn new() -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         unsafe {
             // GTK calls setlocale(LC_ALL, ""), which makes libmpv reject mpv_create() with NULL.
@@ -60,32 +192,29 @@ impl MpvHandle {
             return Err("mpv_create() returned null (check LC_NUMERIC=C)".into());
         }
         let handle = Self(ctx);
-        // Write diagnostic log under user cache so SteamOS playback issues are immediately inspectable.
         if let Ok(home) = std::env::var("HOME") {
             let log_dir = format!("{home}/.cache/velocine-deck");
             let _ = std::fs::create_dir_all(&log_dir);
             let _ = handle.set_prop("log-file", &format!("{log_dir}/mpv.log"));
             let _ = handle.set_prop("msg-level", "all=info,cplayer=v,vo=v,hwdec=v,ffmpeg=warn");
         }
-        // Set safe defaults (including X11 wid when available) BEFORE mpv_initialize
-        if let Some(xid) = wid {
-            let _ = handle.set_prop("wid", &xid.to_string());
-        }
-        let vo = std::env::var("VC_MPV_VO").unwrap_or_else(|_| "gpu".into());
-        let gpu_ctx = std::env::var("VC_MPV_GPU_CONTEXT").unwrap_or_else(|_| "x11egl,auto".into());
+        // vo=libmpv routes every frame into our GtkGLArea OpenGL render context.
+        let _ = handle.set_prop("vo", "libmpv");
         let _ = handle.set_prop("hwdec", "auto-safe");
-        let _ = handle.set_prop("vo", &vo);
-        if vo == "gpu" || vo == "gpu-next" {
-            let _ = handle.set_prop("gpu-context", &gpu_ctx);
-        }
         let _ = handle.set_prop("keep-open", "yes");
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
+        let _ = handle.set_prop("sid", "no");
+        let _ = handle.set_prop("audio-client-name", "VeloCine Deck");
         let rc = unsafe { mpv_initialize(handle.0) };
         if rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err(rc)));
         }
         Ok(handle)
+    }
+
+    fn raw_ptr(&self) -> *mut c_void {
+        self.0
     }
 
     fn set_prop(&self, name: &str, value: &str) -> Result<(), String> {
@@ -139,8 +268,7 @@ impl MpvHandle {
 }
 
 pub struct MpvState {
-    pub mpv: Mutex<Option<MpvHandle>>,
-    pub wid: Mutex<Option<i64>>,
+    pub mpv: Mutex<Option<Arc<MpvHandle>>>,
 }
 
 #[derive(Serialize)]
@@ -159,24 +287,6 @@ pub struct MpvStats {
     pub speed: f64,
     pub path: String,
     pub embedded: bool,
-}
-
-#[cfg(target_os = "linux")]
-unsafe fn get_gtk_window_xid(window: &gtk::Widget) -> Option<i64> {
-    extern "C" {
-        fn gdk_x11_window_get_xid(window: *mut libc::c_void) -> libc::c_ulong;
-    }
-    let gdk_win = window.window()?;
-    let ptr: *mut gdk::ffi::GdkWindow = gdk::glib::translate::ToGlibPtr::to_glib_none(&gdk_win).0;
-    if ptr.is_null() {
-        return None;
-    }
-    let xid = gdk_x11_window_get_xid(ptr as *mut libc::c_void);
-    if xid > 0 {
-        Some(xid as i64)
-    } else {
-        None
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -251,6 +361,23 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         return;
     };
 
+    // Eagerly create libmpv handle with vo=libmpv so GtkGLArea can bind mpv_render_context on realize.
+    let state = app.state::<MpvState>();
+    let mpv_arc: Option<Arc<MpvHandle>> = match MpvHandle::new() {
+        Ok(h) => {
+            let arc = Arc::new(h);
+            if let Ok(mut g) = state.mpv.lock() {
+                *g = Some(arc.clone());
+            }
+            append_gl_log("MpvHandle created with vo=libmpv");
+            Some(arc)
+        }
+        Err(e) => {
+            append_gl_log(&format!("MpvHandle::new failed: {e}"));
+            None
+        }
+    };
+
     gtk_win.set_app_paintable(true);
     if let Some(screen) = gtk::prelude::GtkWindowExt::screen(&gtk_win) {
         if let Some(visual) = screen.rgba_visual() {
@@ -258,13 +385,147 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         }
     }
 
-    let mpv_area = gtk::DrawingArea::new();
-    mpv_area.set_hexpand(true);
-    mpv_area.set_vexpand(true);
-    mpv_area.set_can_focus(false);
-    // Let libmpv own the X11 child window directly; do NOT paint opaque black in connect_draw.
-    mpv_area.set_app_paintable(true);
-    mpv_area.show();
+    let gl_area = gtk::GLArea::new();
+    gl_area.set_hexpand(true);
+    gl_area.set_vexpand(true);
+    gl_area.set_can_focus(false);
+    gl_area.set_auto_render(true);
+    gl_area.set_has_alpha(false);
+
+    let render_ctx_cell: Rc<RefCell<Option<*mut c_void>>> = Rc::new(RefCell::new(None));
+
+    // Attach realize -> create mpv_render_context bound to GtkGLArea's GL context
+    {
+        let mpv_for_realize = mpv_arc.clone();
+        let render_ctx_for_realize = render_ctx_cell.clone();
+        gl_area.connect_realize(move |area| {
+            area.make_current();
+            if let Some(err) = area.error() {
+                append_gl_log(&format!("GtkGLArea realize error: {err}"));
+                return;
+            }
+            let Some(ref mpv) = mpv_for_realize else {
+                append_gl_log("GtkGLArea realized, but MpvHandle is None");
+                return;
+            };
+            unsafe {
+                let mut init_params = MpvOpenGLInitParams {
+                    get_proc_address: gl_get_proc_address,
+                    get_proc_address_ctx: ptr::null_mut(),
+                    extra_exts: ptr::null(),
+                };
+                let api_type = b"opengl\0";
+                let mut params = [
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_API_TYPE,
+                        data: api_type.as_ptr() as *mut c_void,
+                    },
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                        data: (&mut init_params as *mut MpvOpenGLInitParams) as *mut c_void,
+                    },
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_INVALID,
+                        data: ptr::null_mut(),
+                    },
+                ];
+                let mut rctx: *mut c_void = ptr::null_mut();
+                let rc = mpv_render_context_create(&mut rctx, mpv.raw_ptr(), params.as_mut_ptr());
+                if rc < 0 || rctx.is_null() {
+                    append_gl_log(&format!(
+                        "mpv_render_context_create failed: rc={rc} ({})",
+                        mpv_err(rc)
+                    ));
+                    return;
+                }
+                mpv_render_context_set_update_callback(
+                    rctx,
+                    Some(on_mpv_render_update),
+                    ptr::null_mut(),
+                );
+                *render_ctx_for_realize.borrow_mut() = Some(rctx);
+                RENDER_CTX_READY.store(true, Ordering::Release);
+                NEED_RENDER.store(true, Ordering::Release);
+                append_gl_log("mpv_render_context_create succeeded (GtkGLArea OpenGL active)");
+            }
+        });
+    }
+
+    // Attach render -> draw libmpv frame straight into GtkGLArea's active FBO
+    {
+        let render_ctx_for_render = render_ctx_cell.clone();
+        gl_area.connect_render(move |area, _gl_ctx| {
+            let rctx_opt = *render_ctx_for_render.borrow();
+            let Some(rctx) = rctx_opt else {
+                unsafe {
+                    gl_clear_black();
+                }
+                return glib::Propagation::Stop;
+            };
+            let scale = area.scale_factor().max(1);
+            let w = (area.allocated_width() * scale).max(1);
+            let h = (area.allocated_height() * scale).max(1);
+            unsafe {
+                let _ = mpv_render_context_update(rctx);
+                let fbo_id = gl_get_current_fbo();
+                let mut fbo = MpvOpenGLFbo {
+                    fbo: fbo_id,
+                    w,
+                    h,
+                    internal_format: 0,
+                };
+                let mut flip_y: c_int = 1;
+                let mut block: c_int = 0;
+                let mut params = [
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_OPENGL_FBO,
+                        data: (&mut fbo as *mut MpvOpenGLFbo) as *mut c_void,
+                    },
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_FLIP_Y,
+                        data: (&mut flip_y as *mut c_int) as *mut c_void,
+                    },
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                        data: (&mut block as *mut c_int) as *mut c_void,
+                    },
+                    MpvRenderParam {
+                        param_type: MPV_RENDER_PARAM_INVALID,
+                        data: ptr::null_mut(),
+                    },
+                ];
+                let _ = mpv_render_context_render(rctx, params.as_mut_ptr());
+                mpv_render_context_report_swap(rctx);
+            }
+            glib::Propagation::Stop
+        });
+    }
+
+    // Attach unrealize -> cleanly free mpv_render_context while GL context is current
+    {
+        let render_ctx_for_unrealize = render_ctx_cell.clone();
+        gl_area.connect_unrealize(move |area| {
+            area.make_current();
+            if let Some(rctx) = render_ctx_for_unrealize.borrow_mut().take() {
+                RENDER_CTX_READY.store(false, Ordering::Release);
+                unsafe {
+                    mpv_render_context_set_update_callback(rctx, None, ptr::null_mut());
+                    mpv_render_context_free(rctx);
+                }
+            }
+        });
+    }
+
+    // VSync-locked GTK frame clock tick: whenever mpv's background thread signals a new frame,
+    // call queue_render() safely on the GTK main thread.
+    gl_area.add_tick_callback(|area, _clock| {
+        if NEED_RENDER.swap(false, Ordering::AcqRel) {
+            area.queue_render();
+        }
+        glib::ControlFlow::Continue
+    });
+
+    gl_area.show();
 
     let children = vbox.children();
     for child in &children {
@@ -275,7 +536,7 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
     overlay.set_app_paintable(true);
-    overlay.add(&mpv_area);
+    overlay.add(&gl_area);
 
     for child in children {
         vbox.remove(&child);
@@ -289,7 +550,9 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
 
     vbox.set_app_paintable(true);
     let css = gtk::CssProvider::new();
-    let _ = css.load_from_data(b"window, overlay, box { background-color: transparent; background-image: none; }");
+    let _ = css.load_from_data(
+        b"window, overlay, box { background-color: transparent; background-image: none; }",
+    );
     if let Some(screen) = gtk::prelude::GtkWindowExt::screen(&gtk_win) {
         gtk::StyleContext::add_provider_for_screen(
             &screen,
@@ -298,26 +561,10 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         );
     }
 
-    let state = app.state::<MpvState>();
-    let app_handle = app.handle().clone();
-    mpv_area.connect_realize(move |w| {
-        if let Some(xid) = unsafe { get_gtk_window_xid(w.upcast_ref::<gtk::Widget>()) } {
-            let st = app_handle.state::<MpvState>();
-            if let Ok(mut wid_guard) = st.wid.lock() {
-                *wid_guard = Some(xid);
-            }
-            if let Ok(mpv_guard) = st.mpv.lock() {
-                if let Some(mpv) = mpv_guard.as_ref() {
-                    let _ = mpv.set_prop("wid", &xid.to_string());
-                }
-            };
-        }
-    });
-
     vbox.pack_start(&overlay, true, true, 0);
     overlay.show_all();
 
-    // Ensure WebView itself uses transparent RGBA background so libmpv shows through underneath
+    // Ensure WebView itself uses transparent RGBA background so GtkGLArea shows right through underneath
     let _ = webview_window.with_webview(|wv| {
         #[cfg(target_os = "linux")]
         {
@@ -334,40 +581,21 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
         }
     });
     gtk_win.present();
-
-    let mpv_area_clone = mpv_area.clone();
-    if mpv_area_clone.is_realized() {
-        if let Some(xid) = unsafe { get_gtk_window_xid(mpv_area_clone.upcast_ref::<gtk::Widget>()) }
-        {
-            if let Ok(mut wid_guard) = state.wid.lock() {
-                *wid_guard = Some(xid);
-            }
-        }
-    }
 }
 
-fn ensure_mpv(state: &State<MpvState>) -> Result<(), String> {
+fn get_mpv(state: &State<MpvState>) -> Result<Arc<MpvHandle>, String> {
     let mut guard = state.mpv.lock().map_err(|e| e.to_string())?;
-    if guard.is_some() {
-        return Ok(());
+    if let Some(ref mpv) = *guard {
+        return Ok(mpv.clone());
     }
-    let wid = state.wid.lock().ok().and_then(|g| *g);
-    let mpv = MpvHandle::new(wid)?;
-    *guard = Some(mpv);
-    Ok(())
+    let mpv = Arc::new(MpvHandle::new()?);
+    *guard = Some(mpv.clone());
+    Ok(mpv)
 }
 
 #[tauri::command]
 fn mpv_load(state: State<MpvState>, url: String, start_sec: Option<f64>) -> Result<(), String> {
-    ensure_mpv(&state)?;
-    let guard = state.mpv.lock().map_err(|e| e.to_string())?;
-    let mpv = guard.as_ref().ok_or("mpv not initialized")?;
-
-    if let Ok(wid_guard) = state.wid.lock() {
-        if let Some(xid) = *wid_guard {
-            let _ = mpv.set_prop("wid", &xid.to_string());
-        }
-    }
+    let mpv = get_mpv(&state)?;
 
     // Always explicitly reset `start` so previous resume positions never leak into the next item
     match start_sec {
@@ -382,6 +610,7 @@ fn mpv_load(state: State<MpvState>, url: String, start_sec: Option<f64>) -> Resu
     let _ = mpv.set_prop("pause", "no");
     mpv.command(&["loadfile", &url, "replace"])
         .map_err(|e| format!("loadfile failed: {e}"))?;
+    NEED_RENDER.store(true, Ordering::Release);
     Ok(())
 }
 
@@ -444,8 +673,8 @@ fn mpv_set_track(state: State<MpvState>, kind: String, id: Option<i64>) -> Resul
             _ => return Err(format!("Unsupported track kind: {kind}")),
         };
         match id {
-            Some(tid) => mpv.set_prop(prop, &tid.to_string())?,
-            None => mpv.set_prop(prop, "no")?,
+            Some(tid) if tid > 0 => mpv.set_prop(prop, &tid.to_string())?,
+            _ => mpv.set_prop(prop, "no")?,
         }
     }
     Ok(())
@@ -467,16 +696,19 @@ fn mpv_stop(state: State<MpvState>) -> Result<(), String> {
         let _ = mpv.set_prop("start", "none");
         let _ = mpv.command(&["stop"]);
     }
+    NEED_RENDER.store(true, Ordering::Release);
     Ok(())
 }
 
 #[tauri::command]
 fn mpv_get_stats(state: State<MpvState>) -> Result<Option<MpvStats>, String> {
-    let guard = state.mpv.lock().map_err(|e| e.to_string())?;
-    let Some(mpv) = guard.as_ref() else {
+    let mpv = {
+        let guard = state.mpv.lock().map_err(|e| e.to_string())?;
+        guard.clone()
+    };
+    let Some(mpv) = mpv else {
         return Ok(None);
     };
-    let embedded = state.wid.lock().ok().and_then(|g| *g).is_some();
     Ok(Some(MpvStats {
         hwdec_current: mpv.get_prop("hwdec-current").unwrap_or_default(),
         video_codec: mpv.get_prop("video-codec").unwrap_or_default(),
@@ -491,7 +723,7 @@ fn mpv_get_stats(state: State<MpvState>) -> Result<Option<MpvStats>, String> {
         volume: mpv.get_f64("volume"),
         speed: mpv.get_f64("speed"),
         path: mpv.get_prop("path").unwrap_or_default(),
-        embedded,
+        embedded: RENDER_CTX_READY.load(Ordering::Acquire),
     }))
 }
 
@@ -522,7 +754,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(MpvState {
             mpv: Mutex::new(None),
-            wid: Mutex::new(None),
         })
         .setup(|app| {
             #[cfg(target_os = "linux")]
