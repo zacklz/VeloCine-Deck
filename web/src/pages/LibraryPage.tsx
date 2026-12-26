@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MediaCard } from '../components/MediaCard';
+import { NetworkErrorView } from '../components/NetworkErrorView';
 import { useGamepadBrowseAction } from '../handheld';
-import { api } from '../lib/api';
+import { api, formatFriendlyError } from '../lib/api';
 import type { EmbyItem } from '../types';
 
 interface LibraryPageProps {
@@ -25,6 +26,8 @@ export function LibraryPage({
   const [page, setPage] = useState(0);
   const [sortBy, setSortBy] = useState('DateCreated,SortName');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     setPage(0);
@@ -33,6 +36,7 @@ export function LibraryPage({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError(null);
     const req = searchQuery
       ? api.search(searchQuery)
       : api.getLibraryItems(libraryId, {
@@ -48,6 +52,10 @@ export function LibraryPage({
         setItems(res.Items || []);
         setTotal(res.TotalRecordCount || 0);
       })
+      .catch((err) => {
+        if (!active) return;
+        setError(formatFriendlyError(err, '加载片库内容失败'));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -55,7 +63,7 @@ export function LibraryPage({
     return () => {
       active = false;
     };
-  }, [libraryId, searchQuery, sortBy, page]);
+  }, [libraryId, searchQuery, sortBy, page, reloadSeq]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -113,12 +121,18 @@ export function LibraryPage({
             <div key={i} className="aspect-[2/3] animate-pulse rounded-2xl bg-white/5" />
           ))}
         </div>
+      ) : error ? (
+        <NetworkErrorView
+          message={error}
+          onRetry={() => setReloadSeq((n) => n + 1)}
+          retrying={loading}
+        />
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-12 text-center text-sm text-slate-400">
           没有找到相关影视内容
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+        <div className="-mx-2 grid grid-cols-2 gap-4 px-2 py-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
           {items.map((item) => (
             <MediaCard key={item.Id} item={item} onSelect={onSelectItem} />
           ))}

@@ -141,7 +141,7 @@ export function MediaCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className={`group relative flex flex-col text-left transition duration-300 hover:-translate-y-1 active:scale-[0.96] ${className}`}
+      className={`group relative flex flex-col rounded-2xl p-1 text-left transition duration-300 hover:-translate-y-1 active:scale-[0.96] ${className}`}
     >
       <div
         className={`relative w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-lg transition group-hover:border-sky-400/65 group-hover:shadow-[0_14px_28px_-8px_rgba(56,189,248,0.28)] ${

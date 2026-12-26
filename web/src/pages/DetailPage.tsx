@@ -22,10 +22,11 @@ import { HorizontalRow } from '../components/HorizontalRow';
 import { IdentifyModal } from '../components/IdentifyModal';
 import { ImageManagerModal } from '../components/ImageManagerModal';
 import { MetadataEditorModal } from '../components/MetadataEditorModal';
+import { NetworkErrorView } from '../components/NetworkErrorView';
 import { SmartImage } from '../components/SmartImage';
 import { useGamepadBrowseAction } from '../handheld';
 import { useBackLayer } from '../lib/backNav';
-import { api, formatTicks, getEmbyImageUrl } from '../lib/api';
+import { api, formatFriendlyError, formatTicks, getEmbyImageUrl } from '../lib/api';
 import { isTauriRuntime } from '../lib/playerBackend';
 import {
   formatMediaSourceMeta,
@@ -75,6 +76,8 @@ export function DetailPage({
   const [selectedSourceId, setSelectedSourceId] = useState<string>('');
   const [logoFailed, setLogoFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [imageBust, setImageBust] = useState(0);
 
   // Management modals & menu
@@ -187,6 +190,7 @@ export function DetailPage({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadError(null);
     setSeasons([]);
     setEpisodes([]);
     setActiveEpisode(null);
@@ -219,6 +223,10 @@ export function DetailPage({
           setSelectedSourceId(def?.id || '');
         }
       })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(formatFriendlyError(err, '加载影片详情失败'));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -226,7 +234,7 @@ export function DetailPage({
     return () => {
       active = false;
     };
-  }, [itemId]);
+  }, [itemId, reloadSeq]);
 
   // Auto-focus primary Play / Resume button once Detail item (and active episode for Series) finishes loading
   const activeEpisodeId = activeEpisode?.Id ?? null;
@@ -338,11 +346,21 @@ export function DetailPage({
     });
   };
 
-  if (loading || !item) {
+  if (loading) {
     return (
       <div className="mx-auto max-w-6xl p-6">
         <div className="h-80 animate-pulse rounded-3xl bg-white/5" />
       </div>
+    );
+  }
+
+  if (loadError || !item) {
+    return (
+      <NetworkErrorView
+        message={loadError || '无法加载影片详情'}
+        onRetry={() => setReloadSeq((n) => n + 1)}
+        retrying={loading}
+      />
     );
   }
 

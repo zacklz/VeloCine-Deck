@@ -19,6 +19,7 @@ import type {
   ServerDiagProbeResult,
   UserPreferences,
 } from '../types';
+import { logClientEvent } from './logger';
 import { DEFAULT_USER_PREFERENCES } from './mediaSource';
 
 const SESSION_KEY = 'velocine_deck_session_v1';
@@ -133,6 +134,77 @@ function requireSession(): StoredSession {
   return s;
 }
 
+export function formatFriendlyError(err: unknown, fallback = '网络请求失败，请稍后重试'): string {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return '当前设备未连接网络，请先连接 Wi-Fi 或热点后重试';
+  }
+  if (err instanceof ApiError) {
+    if (err.status === 0) return err.message || fallback;
+    if (err.status === 401) return '登录状态已失效或账号密码错误，请重新登录';
+    if (err.status === 403) return '没有访问权限，请检查 Emby 账号权限';
+    if (err.status === 404) return '请求的资源不存在或已被移除';
+    if (err.status >= 502 && err.status <= 504) {
+      return `Emby 服务器暂时无法响应（HTTP ${err.status}），请稍后重试`;
+    }
+    return err.message || `请求失败（HTTP ${err.status}）`;
+  }
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('aborterror') ||
+    lower.includes('aborted') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out')
+  ) {
+    return '连接服务器超时，请检查当前网络信号或 Emby 服务是否在线';
+  }
+  if (
+    lower.includes('load failed') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('err_network') ||
+    lower.includes('err_internet_disconnected')
+  ) {
+    return '无法连接到服务器，请检查网络连接或服务器地址是否可达';
+  }
+  return raw || fallback;
+}
+
+async function fetchWithFriendlyNetworkError(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 15_000,
+  serviceLabel = 'Emby 服务器'
+): Promise<Response> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new ApiError(0, '当前设备未连接网络，请先连接 Wi-Fi 或热点后重试');
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: init.signal ?? controller.signal });
+  } catch (err) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      logClientEvent('warn', 'network', `Offline while requesting ${serviceLabel}: ${url}`);
+      throw new ApiError(0, '当前设备未连接网络，请先连接 Wi-Fi 或热点后重试');
+    }
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    const isAbort = (err instanceof DOMException && err.name === 'AbortError') || msg.includes('abort');
+    logClientEvent(
+      'error',
+      'network',
+      `${serviceLabel} request failed (${isAbort ? 'timeout' : msg || 'unknown'}): ${url}`
+    );
+    if (isAbort) {
+      throw new ApiError(0, `连接${serviceLabel}超时，请检查当前网络信号`);
+    }
+    throw new ApiError(0, `无法连接到${serviceLabel}，请检查网络连接或地址是否可达`);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function embyFetch<T>(
   path: string,
   init: RequestInit = {},
@@ -148,7 +220,7 @@ async function embyFetch<T>(
     ...(init.headers as Record<string, string> | undefined),
   };
 
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetchWithFriendlyNetworkError(url, { ...init, headers }, 15_000, 'Emby 服务器');
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new ApiError(res.status, text || `HTTP ${res.status}`);
@@ -251,10 +323,10 @@ function mapEmbyMediaSource(itemId: string, ms: any, session: StoredSession): Me
     Boolean(ms.IsRemote) ||
     ms.Protocol === 'Http';
   const ext = (ms.Container || 'mp4').split(',')[0];
-  const directStreamUrl =
-    isStrm && typeof ms.Path === 'string' && /^https?:\/\//i.test(ms.Path)
-      ? ms.Path
-      : `${session.serverUrl}/emby/Videos/${encodeURIComponent(itemId)}/stream.${encodeURIComponent(ext)}?Static=true&MediaSourceId=${encodeURIComponent(ms.Id)}&api_key=${encodeURIComponent(session.accessToken)}`;
+  // Always stream through the active Emby server endpoint so STRM 302 proxies (OneStrm / CloudDrive2 /
+  // emby2Alist) resolve to a publicly reachable CDN URL on both LAN and external networks.
+  // Never pass raw ms.Path directly because STRM targets often point to LAN-only IPs (e.g. 192.168.x.x).
+  const directStreamUrl = `${session.serverUrl}/emby/Videos/${encodeURIComponent(itemId)}/stream.${encodeURIComponent(ext)}?Static=true&MediaSourceId=${encodeURIComponent(ms.Id)}&api_key=${encodeURIComponent(session.accessToken)}`;
 
   const hlsMasterBaseUrl = `${session.serverUrl}/emby/Videos/${encodeURIComponent(itemId)}/master.m3u8?DeviceId=${encodeURIComponent(getOrCreateDeviceId())}&MediaSourceId=${encodeURIComponent(ms.Id)}&api_key=${encodeURIComponent(session.accessToken)}`;
 
@@ -311,7 +383,12 @@ async function danmuFetch<T>(
   }
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const fullUrl = cfg.token ? `${cfg.baseUrl}/${encodeURIComponent(cfg.token)}${cleanPath}` : `${cfg.baseUrl}${cleanPath}`;
-  const res = await fetch(fullUrl, { headers: { Accept: 'application/json' } });
+  const res = await fetchWithFriendlyNetworkError(
+    fullUrl,
+    { headers: { Accept: 'application/json' } },
+    15_000,
+    '弹幕服务'
+  );
   if (!res.ok) throw new ApiError(res.status, `弹幕接口 HTTP ${res.status}`);
   return (await res.json()) as T;
 }

@@ -2,18 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play, Star } from 'lucide-react';
 import { HorizontalRow } from '../components/HorizontalRow';
 import { MediaCard } from '../components/MediaCard';
+import { NetworkErrorView } from '../components/NetworkErrorView';
 import { SmartImage } from '../components/SmartImage';
 import { useGamepadBrowseAction } from '../handheld';
-import { api, formatTicks, getEmbyImageUrl } from '../lib/api';
+import { api, formatFriendlyError, formatTicks, getEmbyImageUrl } from '../lib/api';
 import { isTauriRuntime } from '../lib/playerBackend';
 import type { EmbyItem, LibraryLatestSection } from '../types';
 
 interface HomePageProps {
   onSelectLibrary: (lib: EmbyItem) => void;
   onSelectItem: (item: EmbyItem) => void;
+  onSwitchServer?: () => void;
 }
 
-export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
+export function HomePage({ onSelectLibrary, onSelectItem, onSwitchServer }: HomePageProps) {
   const [views, setViews] = useState<EmbyItem[]>([]);
   const [resume, setResume] = useState<EmbyItem[]>([]);
   const [nextUp, setNextUp] = useState<EmbyItem[]>([]);
@@ -39,7 +41,7 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
         setLatestByLibrary(res.latestByLibrary || []);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : '加载首页失败');
+        setError(formatFriendlyError(err, '加载首页失败'));
       })
       .finally(() => setLoading(false));
   }, []);
@@ -48,9 +50,9 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
     loadHome();
   }, [loadHome]);
 
-  // Auto-focus primary Hero Watch button once Home data finishes loading
+  // Auto-focus primary Hero Watch button (or Retry button on network error) once Home finishes loading
   useEffect(() => {
-    if (loading || error) return;
+    if (loading) return;
     if (!isTauriRuntime() && document.documentElement.dataset.inputMode !== 'gamepad') return;
     const t = window.setTimeout(() => {
       document.documentElement.dataset.inputMode = 'gamepad';
@@ -115,11 +117,12 @@ export function HomePage({ onSelectLibrary, onSelectItem }: HomePageProps) {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-xl p-8 text-center">
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-          {error}
-        </div>
-      </div>
+      <NetworkErrorView
+        message={error}
+        onRetry={loadHome}
+        onSwitchServer={onSwitchServer}
+        retrying={loading}
+      />
     );
   }
 

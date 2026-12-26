@@ -5,6 +5,7 @@ import { ProbeModal } from './components/ProbeModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TopNav } from './components/TopNav';
 import { GamepadController } from './handheld';
+import { installGlobalErrorLogger } from './lib/logger';
 import { isTauriRuntime } from './lib/playerBackend';
 import { api } from './lib/api';
 import {
@@ -67,6 +68,7 @@ export function App() {
   } | null>(null);
 
   useEffect(() => {
+    installGlobalErrorLogger();
     if (isTauriRuntime()) {
       document.documentElement.classList.add('vc-deck-scale');
     }
@@ -220,6 +222,7 @@ export function App() {
                   navigate({ page: 'library', libraryId: lib.Id, title: lib.Name })
                 }
                 onSelectItem={handleSelectItem}
+                onSwitchServer={handleLogout}
               />
             )}
 

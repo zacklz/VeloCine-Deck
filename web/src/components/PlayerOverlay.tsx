@@ -47,7 +47,8 @@ import {
   type GamepadHintItem,
 } from '../handheld';
 import { api, formatSeconds } from '../lib/api';
-import { createMpvBackend, type MpvStatsSnapshot } from '../lib/playerBackend';
+import { exportFullDiagnosticBundle, logClientEvent } from '../lib/logger';
+import { createMpvBackend, getMpvLastError, type MpvStatsSnapshot } from '../lib/playerBackend';
 import {
   PLAYBACK_SPEED_OPTIONS,
   formatMediaSourceMeta,
@@ -198,6 +199,8 @@ export function PlayerOverlay({
   const stickShuttleRef = useRef<{ active: boolean; targetSec: number } | null>(null);
   const inputMode = useInputMode();
   const mpvBackend = useMemo(() => createMpvBackend(), []);
+  const mpvLoadAtRef = useRef<number>(0);
+  const mpvOpenedRef = useRef<boolean>(false);
   const [mpvStats, setMpvStats] = useState<MpvStatsSnapshot | null>(null);
   const currentTimeRef = useRef(0);
   const playingRef = useRef(false);
@@ -244,6 +247,9 @@ export function PlayerOverlay({
   const [drawer, setDrawer] = useState<DrawerKind>('none');
   const [videoError, setVideoError] = useState<string | null>(null);
   const [videoErrorDetail, setVideoErrorDetail] = useState<string | null>(null);
+  const [errorLogOpen, setErrorLogOpen] = useState(false);
+  const [errorLogText, setErrorLogText] = useState<string | null>(null);
+  const [errorLogPath, setErrorLogPath] = useState<string | null>(null);
   const videoErrorRef = useRef<string | null>(null);
   videoErrorRef.current = videoError;
   const durationRef = useRef(duration);
@@ -629,6 +635,13 @@ export function PlayerOverlay({
       const startSec = seekOnReadyRef.current > 1 ? seekOnReadyRef.current : undefined;
       seekOnReadyRef.current = 0;
       eofTriggeredRef.current = false;
+      mpvLoadAtRef.current = Date.now();
+      mpvOpenedRef.current = false;
+      logClientEvent(
+        'info',
+        'player',
+        `mpv_load mode=${mode} isStrm=${source.isStrm} item=${item.Name} url=${targetUrl}`
+      );
       setDanmuSeekSeq((n) => n + 1);
       let cancelled = false;
       mpvBackend
@@ -636,7 +649,6 @@ export function PlayerOverlay({
         .then(() => {
           if (cancelled) return;
           setPlaying(true);
-          setBuffering(false);
           void mpvBackend.setVolume(volumeRef.current);
           void mpvBackend.setBrightness(brightnessRef.current);
           void mpvBackend.setSpeed(playbackRateRef.current);
@@ -879,11 +891,41 @@ export function PlayerOverlay({
         if (!active || !stats) return;
         setMpvStats(stats);
         if (Number.isFinite(stats.position_sec)) setCurrentTime(stats.position_sec);
-        if (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) {
-          setDuration(stats.duration_sec);
+        const hasMedia = (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) || stats.width > 0;
+        if (hasMedia) {
+          mpvOpenedRef.current = true;
+          if (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) {
+            setDuration(stats.duration_sec);
+          }
+          setBuffering(false);
+        } else if (
+          stats.idle_active &&
+          !mpvOpenedRef.current &&
+          mpvLoadAtRef.current > 0 &&
+          Date.now() - mpvLoadAtRef.current > 1500
+        ) {
+          mpvLoadAtRef.current = 0;
+          setBuffering(false);
+          setPlaying(false);
+          const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+          setVideoError(
+            offline
+              ? '当前无网络连接，视频无法加载'
+              : '视频流打开失败，请检查网络连接或切换其他片源版本'
+          );
+          if (offline) {
+            setVideoErrorDetail('请先连接 Wi-Fi 或手机热点后再试');
+          } else {
+            void getMpvLastError().then((lastErr) => {
+              const detail =
+                lastErr || 'libmpv 未能打开当前直链地址（可能超时、鉴权失效或网络不可达）';
+              setVideoErrorDetail(detail);
+              logClientEvent('error', 'player', `mpv stream open failed: ${detail}`);
+            });
+          }
+          return;
         }
-        setPlaying(!stats.paused && !stats.eof_reached);
-        setBuffering(false);
+        setPlaying(!stats.paused && !stats.eof_reached && hasMedia);
         if (stats.eof_reached && !eofTriggeredRef.current && stats.duration_sec > 1) {
           eofTriggeredRef.current = true;
           endSpeedBoost();
@@ -2350,10 +2392,11 @@ export function PlayerOverlay({
       {/* Error Recovery Overlay */}
       {videoError && (
         <div
+          data-focus-trap="true"
           onClick={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-[#111827] p-6 text-center shadow-2xl">
+          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl border border-rose-500/30 bg-[#111827] p-6 text-center shadow-2xl">
             <AlertCircle className="mx-auto h-12 w-12 text-rose-400" />
             <h3 className="mt-3 text-lg font-bold text-white">播放遇到阻断</h3>
             <p className="mt-2 text-sm text-slate-300">{videoError}</p>
@@ -2366,7 +2409,11 @@ export function PlayerOverlay({
               {mode === 'direct' && (
                 <button
                   type="button"
-                  onClick={() => switchModePreserveTime('1080p8m')}
+                  data-autofocus="true"
+                  onClick={() => {
+                    setErrorLogOpen(false);
+                    switchModePreserveTime('1080p8m');
+                  }}
                   className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-500 font-bold text-slate-950 hover:bg-sky-400"
                 >
                   <Cpu className="h-4 w-4" />
@@ -2376,7 +2423,10 @@ export function PlayerOverlay({
               {altSource && (
                 <button
                   type="button"
-                  onClick={() => switchMediaSource(altSource)}
+                  onClick={() => {
+                    setErrorLogOpen(false);
+                    switchMediaSource(altSource);
+                  }}
                   className="flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 text-sm font-medium text-emerald-200 hover:bg-emerald-500/25"
                 >
                   <Layers className="h-4 w-4" />
@@ -2385,10 +2435,37 @@ export function PlayerOverlay({
               )}
               <button
                 type="button"
-                onClick={() => switchModePreserveTime(mode, burnSubIdx)}
+                onClick={() => {
+                  setErrorLogOpen(false);
+                  switchModePreserveTime(mode, burnSubIdx);
+                }}
                 className="flex h-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-sm font-medium text-white hover:bg-white/10"
               >
                 重试当前模式
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (errorLogOpen) {
+                    setErrorLogOpen(false);
+                    return;
+                  }
+                  setErrorLogOpen(true);
+                  void exportFullDiagnosticBundle({
+                    itemId: item.Id,
+                    itemName: item.Name,
+                    mode,
+                    isStrm: source?.isStrm,
+                    videoError,
+                    videoErrorDetail,
+                  }).then((b) => {
+                    setErrorLogPath(b.savedPath || null);
+                    setErrorLogText(b.text.slice(-2400));
+                  });
+                }}
+                className="flex h-11 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/10 text-sm font-medium text-sky-200 hover:bg-sky-500/20"
+              >
+                {errorLogOpen ? '收起运行日志' : '查看并导出运行日志'}
               </button>
               <button
                 type="button"
@@ -2398,6 +2475,17 @@ export function PlayerOverlay({
                 返回详情页
               </button>
             </div>
+            {errorLogOpen && (
+              <div className="mt-4 rounded-2xl border border-white/10 bg-black/50 p-3 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-300">
+                  <span>运行日志（已自动脱敏）</span>
+                  {errorLogPath && <span className="font-mono text-slate-400">{errorLogPath}</span>}
+                </div>
+                <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-slate-300">
+                  {errorLogText || '正在收集运行日志...'}
+                </pre>
+              </div>
+            )}
           </div>
         </div>
       )}

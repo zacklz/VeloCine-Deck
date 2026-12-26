@@ -13,6 +13,8 @@ export interface MpvStatsSnapshot {
   speed: number;
   path: string;
   embedded: boolean;
+  idle_active?: boolean;
+  core_idle?: boolean;
 }
 
 export interface IPlayerBackend {
@@ -68,6 +70,39 @@ export async function closeSteamKeyboard(): Promise<void> {
 export async function closeSteamKeyboardIfOpen(): Promise<void> {
   if (!steamKeyboardRequested) return;
   await closeSteamKeyboard();
+}
+
+export async function writeClientLog(
+  level: string,
+  scope: string,
+  message: string
+): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  await invoke('client_log', { level, scope, message }).catch(() => {});
+}
+
+export async function getMpvLastError(): Promise<string> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return '';
+  try {
+    return (await invoke<string>('mpv_get_last_error')) || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function collectDiagnosticLogs(): Promise<{
+  saved_path: string;
+  text: string;
+} | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<{ saved_path: string; text: string }>('collect_diagnostic_logs');
+  } catch {
+    return null;
+  }
 }
 
 export function createMpvBackend(): IPlayerBackend | null {

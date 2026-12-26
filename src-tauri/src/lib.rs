@@ -206,7 +206,15 @@ impl MpvHandle {
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
         let _ = handle.set_prop("sid", "no");
+        let _ = handle.set_prop("ao", "pulse,alsa");
+        let _ = handle.set_prop("audio-device", "auto");
+        let _ = handle.set_prop("audio-stream-silence", "no");
         let _ = handle.set_prop("audio-client-name", "VeloCine Deck");
+        let _ = handle.set_prop("network-timeout", "20");
+        let _ = handle.set_prop(
+            "stream-lavf-o",
+            "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5",
+        );
         let rc = unsafe { mpv_initialize(handle.0) };
         if rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err(rc)));
@@ -288,6 +296,140 @@ pub struct MpvStats {
     pub speed: f64,
     pub path: String,
     pub embedded: bool,
+    pub idle_active: bool,
+    pub core_idle: bool,
+}
+
+#[cfg(target_os = "linux")]
+static LAST_AUDIO_SINK: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+fn run_system_pactl(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("pactl")
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn move_velocine_sink_inputs(target_sink: &str) {
+    let Some(listing) = run_system_pactl(&["list", "sink-inputs"]) else {
+        return;
+    };
+    let my_pid = std::process::id().to_string();
+    let mut current_id: Option<String> = None;
+    let mut is_ours = false;
+
+    let flush = |id: &Option<String>, ours: bool| {
+        if let Some(ref input_id) = id {
+            if ours {
+                let _ = run_system_pactl(&["move-sink-input", input_id, target_sink]);
+                append_gl_log(&format!(
+                    "audio hot-switch: moved sink-input #{input_id} -> {target_sink}"
+                ));
+            }
+        }
+    };
+
+    for line in listing.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Sink Input #") {
+            flush(&current_id, is_ours);
+            current_id = Some(rest.trim().to_string());
+            is_ours = false;
+        } else if trimmed.contains("application.name = \"VeloCine Deck\"")
+            || trimmed.contains(&format!("application.process.id = \"{my_pid}\""))
+        {
+            is_ours = true;
+        }
+    }
+    flush(&current_id, is_ours);
+}
+
+#[cfg(target_os = "linux")]
+fn sync_mpv_audio_to_default_sink(mpv: &MpvHandle, force: bool) {
+    let Some(default_sink) = run_system_pactl(&["get-default-sink"]) else {
+        return;
+    };
+    if default_sink.is_empty() || default_sink == "auto_null" {
+        return;
+    }
+    let changed = {
+        let mut last = LAST_AUDIO_SINK.lock().unwrap_or_else(|e| e.into_inner());
+        let is_diff = last.as_deref() != Some(default_sink.as_str());
+        if is_diff {
+            *last = Some(default_sink.clone());
+        }
+        is_diff
+    };
+    if !changed && !force {
+        return;
+    }
+    // 1. Hot-move any active PipeWire/PulseAudio stream seamlessly (zero stutter)
+    move_velocine_sink_inputs(&default_sink);
+    // 2. Bind mpv's pulse audio-device so newly opened / next episodes route directly to it
+    let dev = format!("pulse/{default_sink}");
+    if let Err(err) = mpv.set_prop("audio-device", &dev) {
+        append_gl_log(&format!("audio-device set {dev} warn: {err}"));
+        let _ = mpv.set_prop("audio-device", "auto");
+    } else {
+        append_gl_log(&format!("audio-device synced -> {dev}"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn start_audio_sink_watcher(mpv_weak: std::sync::Weak<MpvHandle>) {
+    use std::io::{BufRead, BufReader};
+    std::thread::spawn(move || {
+        loop {
+            let Ok(mut child) = std::process::Command::new("pactl")
+                .env_remove("LD_LIBRARY_PATH")
+                .env_remove("APPIMAGE")
+                .env_remove("APPDIR")
+                .arg("subscribe")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            else {
+                return;
+            };
+            let Some(stdout) = child.stdout.take() else {
+                let _ = child.kill();
+                return;
+            };
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().flatten() {
+                let lower = line.to_lowercase();
+                // React whenever a sink is added/removed (e.g. XREAL AR glasses / BT / HDMI)
+                // or default server sink changes (e.g. SteamOS Quick Access audio switch)
+                if lower.contains("on server")
+                    || (lower.contains("on sink")
+                        && !lower.contains("sink-input")
+                        && (lower.contains("'new'") || lower.contains("'remove'")))
+                {
+                    // Let WirePlumber finish creating loopback sink & switching default sink
+                    std::thread::sleep(std::time::Duration::from_millis(450));
+                    let Some(mpv) = mpv_weak.upgrade() else {
+                        let _ = child.kill();
+                        return;
+                    };
+                    sync_mpv_audio_to_default_sink(&mpv, false);
+                }
+            }
+            let _ = child.wait();
+            if mpv_weak.upgrade().is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -371,6 +513,8 @@ fn setup_embedded_mpv_surface(app: &tauri::App) {
                 *g = Some(arc.clone());
             }
             append_gl_log("MpvHandle created with vo=libmpv");
+            sync_mpv_audio_to_default_sink(&arc, true);
+            start_audio_sink_watcher(Arc::downgrade(&arc));
             Some(arc)
         }
         Err(e) => {
@@ -598,6 +742,9 @@ fn get_mpv(state: &State<MpvState>) -> Result<Arc<MpvHandle>, String> {
 fn mpv_load(state: State<MpvState>, url: String, start_sec: Option<f64>) -> Result<(), String> {
     let mpv = get_mpv(&state)?;
 
+    #[cfg(target_os = "linux")]
+    sync_mpv_audio_to_default_sink(&mpv, true);
+
     // Always explicitly reset `start` so previous resume positions never leak into the next item
     match start_sec {
         Some(sec) if sec > 1.0 && sec.is_finite() => {
@@ -725,6 +872,8 @@ fn mpv_get_stats(state: State<MpvState>) -> Result<Option<MpvStats>, String> {
         speed: mpv.get_f64("speed"),
         path: mpv.get_prop("path").unwrap_or_default(),
         embedded: RENDER_CTX_READY.load(Ordering::Acquire),
+        idle_active: mpv.get_bool("idle-active"),
+        core_idle: mpv.get_bool("core-idle"),
     }))
 }
 
@@ -792,6 +941,145 @@ fn send_steam_uri(uri: &str) {
         .spawn();
 }
 
+fn redact_secrets(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        let key_pos = ["api_key=", "token=", "password="]
+            .iter()
+            .filter_map(|k| lower.find(k).map(|p| (p, k.len())))
+            .min_by_key(|(p, _)| *p);
+        match key_pos {
+            Some((pos, klen)) => {
+                out.push_str(&rest[..pos + klen]);
+                let after = &rest[pos + klen..];
+                let end = after
+                    .find(|c: char| matches!(c, '&' | ' ' | '"' | '\'' | '\n' | '\r' | ')' | ']'))
+                    .unwrap_or(after.len());
+                out.push_str("***");
+                rest = &after[end..];
+            }
+            None => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn cache_dir_path() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| format!("{h}/.cache/velocine-deck"))
+}
+
+fn read_tail_lines(path: &str, max_lines: usize) -> String {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    redact_secrets(&lines[start..].join("\n"))
+}
+
+#[derive(Serialize)]
+struct DiagnosticBundle {
+    saved_path: String,
+    text: String,
+}
+
+#[tauri::command]
+fn client_log(level: String, scope: String, message: String) -> Result<(), String> {
+    if let Some(dir) = cache_dir_path() {
+        let _ = std::fs::create_dir_all(&dir);
+        let path = format!("{dir}/app.log");
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 1_048_576 {
+                let _ = std::fs::rename(&path, format!("{dir}/app.log.prev"));
+            }
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let safe = redact_secrets(&message);
+            let _ = writeln!(f, "[{secs}] [{}] [{}] {}", level.to_uppercase(), scope, safe);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn mpv_get_last_error() -> Result<String, String> {
+    let Some(dir) = cache_dir_path() else {
+        return Ok(String::new());
+    };
+    let path = format!("{dir}/mpv.log");
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return Ok(String::new());
+    };
+    for line in content.lines().rev().take(120) {
+        if line.contains("][e][")
+            || line.contains("Opening failed")
+            || line.contains("loading failed")
+            || line.contains("HTTP error")
+        {
+            // Skip harmless CUDA/VDPAU probe messages on AMD hardware
+            if line.contains("libcuda") || line.contains("CUDA") || line.contains("vdp_device") {
+                continue;
+            }
+            return Ok(redact_secrets(line.trim()));
+        }
+    }
+    Ok(String::new())
+}
+
+#[tauri::command]
+fn collect_diagnostic_logs() -> Result<DiagnosticBundle, String> {
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(format!("=== VeloCine Deck v{} Diagnostics ===", env!("CARGO_PKG_VERSION")));
+
+    #[cfg(target_os = "linux")]
+    {
+        let def_sink = run_system_pactl(&["get-default-sink"]).unwrap_or_else(|| "(unknown)".into());
+        let sinks = run_system_pactl(&["list", "short", "sinks"]).unwrap_or_default();
+        parts.push(format!(
+            "=== Audio Routing (PipeWire/PulseAudio) ===\nDefault Sink: {def_sink}\nSinks:\n{sinks}"
+        ));
+    }
+
+    let mut saved_path = String::new();
+    if let Some(dir) = cache_dir_path() {
+        let app_tail = read_tail_lines(&format!("{dir}/app.log"), 80);
+        let mpv_tail = read_tail_lines(&format!("{dir}/mpv.log"), 120);
+        let gl_tail = read_tail_lines(&format!("{dir}/mpv-gl.log"), 40);
+        parts.push(format!("=== app.log (tail) ===\n{app_tail}"));
+        parts.push(format!("=== mpv-gl.log (tail) ===\n{gl_tail}"));
+        parts.push(format!("=== mpv.log (tail) ===\n{mpv_tail}"));
+
+        let full = parts.join("\n\n");
+        let _ = std::fs::create_dir_all(&dir);
+        let out_path = format!("{dir}/diag-latest.txt");
+        if std::fs::write(&out_path, &full).is_ok() {
+            saved_path = out_path;
+        }
+        return Ok(DiagnosticBundle { saved_path, text: full });
+    }
+
+    Ok(DiagnosticBundle {
+        saved_path,
+        text: parts.join("\n\n"),
+    })
+}
+
 #[tauri::command]
 fn open_steam_keyboard() -> Result<(), String> {
     #[cfg(target_os = "linux")]
@@ -846,6 +1134,9 @@ pub fn run() {
             mpv_set_sub_delay,
             mpv_stop,
             mpv_get_stats,
+            mpv_get_last_error,
+            client_log,
+            collect_diagnostic_logs,
             open_steam_keyboard,
             close_steam_keyboard
         ])

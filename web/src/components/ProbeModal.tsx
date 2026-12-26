@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { exportFullDiagnosticBundle } from '../lib/logger';
 import { isTauriRuntime } from '../lib/playerBackend';
 import { runClientCapabilityProbe } from '../lib/probe';
 import type { ClientProbeResult, CodecSupportStatus, ServerDiagProbeResult } from '../types';
@@ -61,6 +62,8 @@ export function ProbeModal({
   const [linkDiag, setLinkDiag] = useState<ServerDiagProbeResult | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [diagSavedPath, setDiagSavedPath] = useState<string | null>(null);
+  const [diagLogPreview, setDiagLogPreview] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && !probe) {
@@ -104,9 +107,14 @@ export function ProbeModal({
       linkDiag,
     };
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      const bundle = await exportFullDiagnosticBundle(payload);
+      if (bundle.savedPath) {
+        setDiagSavedPath(bundle.savedPath);
+      }
+      setDiagLogPreview(bundle.text.slice(-1800));
+      await navigator.clipboard.writeText(bundle.text).catch(() => {});
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 3000);
     } catch {
       // ignore clipboard errors on restricted webviews
     }
@@ -189,9 +197,25 @@ export function ProbeModal({
               className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-medium text-slate-200 transition hover:bg-white/10"
             >
               <Copy className="h-4 w-4" />
-              {copied ? '已复制 JSON 报告' : '复制诊断报告'}
+              {copied ? '已导出并复制诊断日志' : '导出并复制诊断日志'}
             </button>
           </div>
+
+          {(diagSavedPath || diagLogPreview) && (
+            <div className="rounded-2xl border border-sky-500/25 bg-sky-950/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-sky-200">
+                <span className="font-semibold">已收集本机诊断日志（自动脱敏）</span>
+                {diagSavedPath && (
+                  <span className="font-mono text-[11px] text-sky-300/90">{diagSavedPath}</span>
+                )}
+              </div>
+              {diagLogPreview && (
+                <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-black/45 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+                  {diagLogPreview}
+                </pre>
+              )}
+            </div>
+          )}
 
           {/* Browser info summary */}
           {probe && (

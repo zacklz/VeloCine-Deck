@@ -19,7 +19,7 @@ export function HorizontalRow({ title, subtitle, onSeeAll, children }: Horizonta
   };
 
   return (
-    <section className="space-y-3.5">
+    <section className="space-y-1.5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h2 className="text-lg font-bold tracking-tight text-white md:text-xl">{title}</h2>
@@ -62,7 +62,7 @@ export function HorizontalRow({ title, subtitle, onSeeAll, children }: Horizonta
       <div
         ref={scrollRef}
         data-focus-row="true"
-        className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 scroll-smooth snap-x snap-mandatory md:mx-0 md:gap-4 md:px-0"
+        className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 py-3.5 scroll-px-4 scroll-smooth snap-x snap-mandatory md:-mx-3 md:gap-4 md:px-3 md:py-3.5 md:scroll-px-3"
       >
         {children}
       </div>
