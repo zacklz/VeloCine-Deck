@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_uint, c_void};
 use std::ptr;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, State};
@@ -160,6 +160,15 @@ unsafe impl Sync for MpvHandle {}
 
 impl Drop for MpvHandle {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = AUDIO_WATCHER_PID.swap(0, Ordering::AcqRel);
+            if pid > 0 {
+                unsafe {
+                    libc::kill(pid as libc::pid_t, libc::SIGTERM);
+                }
+            }
+        }
         if !self.0.is_null() {
             unsafe {
                 mpv_terminate_destroy(self.0);
@@ -302,6 +311,8 @@ pub struct MpvStats {
 
 #[cfg(target_os = "linux")]
 static LAST_AUDIO_SINK: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(target_os = "linux")]
+static AUDIO_WATCHER_PID: AtomicU32 = AtomicU32::new(0);
 
 #[cfg(target_os = "linux")]
 fn run_system_pactl(args: &[&str]) -> Option<String> {
@@ -387,21 +398,31 @@ fn sync_mpv_audio_to_default_sink(mpv: &MpvHandle, force: bool) {
 #[cfg(target_os = "linux")]
 fn start_audio_sink_watcher(mpv_weak: std::sync::Weak<MpvHandle>) {
     use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
     std::thread::spawn(move || {
         loop {
-            let Ok(mut child) = std::process::Command::new("pactl")
-                .env_remove("LD_LIBRARY_PATH")
+            let mut cmd = std::process::Command::new("pactl");
+            cmd.env_remove("LD_LIBRARY_PATH")
                 .env_remove("APPIMAGE")
                 .env_remove("APPDIR")
                 .arg("subscribe")
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            else {
+                .stderr(std::process::Stdio::null());
+            // Guarantee the Linux kernel kills `pactl subscribe` the instant VeloCine Deck exits,
+            // so Steam's reaper never gets stuck thinking the app is still running.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+            let Ok(mut child) = cmd.spawn() else {
                 return;
             };
+            AUDIO_WATCHER_PID.store(child.id(), Ordering::Release);
             let Some(stdout) = child.stdout.take() else {
                 let _ = child.kill();
+                AUDIO_WATCHER_PID.store(0, Ordering::Release);
                 return;
             };
             let reader = BufReader::new(stdout);
@@ -418,12 +439,14 @@ fn start_audio_sink_watcher(mpv_weak: std::sync::Weak<MpvHandle>) {
                     std::thread::sleep(std::time::Duration::from_millis(450));
                     let Some(mpv) = mpv_weak.upgrade() else {
                         let _ = child.kill();
+                        AUDIO_WATCHER_PID.store(0, Ordering::Release);
                         return;
                     };
                     sync_mpv_audio_to_default_sink(&mpv, false);
                 }
             }
             let _ = child.wait();
+            AUDIO_WATCHER_PID.store(0, Ordering::Release);
             if mpv_weak.upgrade().is_none() {
                 return;
             }
