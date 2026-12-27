@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { GamepadSelect } from '../components/GamepadSelect';
 import { MediaCard } from '../components/MediaCard';
 import { NetworkErrorView } from '../components/NetworkErrorView';
 import { useGamepadBrowseAction } from '../handheld';
@@ -102,16 +103,18 @@ export function LibraryPage({
         </div>
 
         {!searchQuery && (
-          <select
+          <GamepadSelect
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="h-11 rounded-xl border border-white/10 bg-[#111827] px-3.5 text-sm text-white outline-none focus:border-sky-500"
-          >
-            <option value="DateCreated,SortName">最近添加</option>
-            <option value="PremiereDate,SortName">上映日期</option>
-            <option value="CommunityRating,SortName">评分排序</option>
-            <option value="SortName">名称排序</option>
-          </select>
+            onChange={setSortBy}
+            prefix="排序："
+            align="right"
+            options={[
+              { value: 'DateCreated,SortName', label: '最近添加' },
+              { value: 'PremiereDate,SortName', label: '上映日期' },
+              { value: 'CommunityRating,SortName', label: '评分排序' },
+              { value: 'SortName', label: '名称排序' },
+            ]}
+          />
         )}
       </div>
 

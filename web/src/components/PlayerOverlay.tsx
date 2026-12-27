@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { DanmuOverlay } from './DanmuOverlay';
+import { GamepadSelect } from './GamepadSelect';
 import {
   GamepadHintBar,
   activateFocusedElement,
@@ -3156,17 +3157,18 @@ export function PlayerOverlay({
                       {/* Anime & Episode Picker */}
                       {danmuAnimes.length > 0 && (
                         <div className="space-y-2">
-                          <select
+                          <GamepadSelect
                             value={selectedDanmuAnimeId}
-                            onChange={(e) => setSelectedDanmuAnimeId(Number(e.target.value))}
-                            className="h-9 w-full rounded-lg border border-white/15 bg-black/50 px-2.5 text-xs text-slate-200 outline-none focus:border-sky-400"
-                          >
-                            {danmuAnimes.map((a) => (
-                              <option key={a.animeId} value={a.animeId}>
-                                {a.animeTitle} ({a.episodes.length}集)
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => setSelectedDanmuAnimeId(Number(val))}
+                            align="left"
+                            className="w-full"
+                            buttonClassName="h-9 w-full rounded-lg bg-black/50 px-2.5 text-xs"
+                            menuClassName="w-full"
+                            options={danmuAnimes.map((a) => ({
+                              value: a.animeId,
+                              label: `${a.animeTitle} (${a.episodes.length}集)`,
+                            }))}
+                          />
 
                           <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
                             {(

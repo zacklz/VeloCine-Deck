@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useGamepadBrowseAction } from '../handheld';
 import { api, formatTicks } from '../lib/api';
+import { GamepadSelect } from './GamepadSelect';
 import type {
   AdminLogFile,
   AdminOverview,
@@ -493,17 +494,18 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <FileText className="h-4 w-4 text-sky-400" />
-                <select
+                <GamepadSelect
                   value={selectedLog}
-                  onChange={(e) => handleSelectLog(e.target.value)}
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white outline-none focus:border-sky-400"
-                >
-                  {logs.map((l) => (
-                    <option key={l.name} value={l.name}>
-                      {l.name}（{Math.round(l.size / 1024)} KB）
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleSelectLog}
+                  align="left"
+                  className="min-w-0 flex-1"
+                  buttonClassName="h-9 w-full bg-black/40 px-3 text-xs"
+                  menuClassName="w-full"
+                  options={logs.map((l) => ({
+                    value: l.name,
+                    label: `${l.name}（${Math.round(l.size / 1024)} KB）`,
+                  }))}
+                />
               </div>
               <pre className="max-h-[55dvh] overflow-auto whitespace-pre-wrap break-all rounded-2xl border border-white/10 bg-black/60 p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
                 {logContent || '暂无日志内容'}
