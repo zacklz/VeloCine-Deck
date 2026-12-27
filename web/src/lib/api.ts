@@ -180,17 +180,31 @@ async function fetchWithFriendlyNetworkError(
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new ApiError(0, '当前设备未连接网络，请先连接 Wi-Fi 或热点后重试');
   }
+  const externalSignal = init.signal;
+  if (externalSignal?.aborted) {
+    throw new DOMException('Request aborted', 'AbortError');
+  }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: init.signal ?? controller.signal });
+    return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
+    if (externalSignal?.aborted && !timedOut) {
+      throw new DOMException('Request aborted', 'AbortError');
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       logClientEvent('warn', 'network', `Offline while requesting ${serviceLabel}: ${url}`);
       throw new ApiError(0, '当前设备未连接网络，请先连接 Wi-Fi 或热点后重试');
     }
     const msg = err instanceof Error ? err.message.toLowerCase() : '';
-    const isAbort = (err instanceof DOMException && err.name === 'AbortError') || msg.includes('abort');
+    const isAbort =
+      timedOut || (err instanceof DOMException && err.name === 'AbortError') || msg.includes('abort');
     logClientEvent(
       'error',
       'network',
@@ -202,6 +216,7 @@ async function fetchWithFriendlyNetworkError(
     throw new ApiError(0, `无法连接到${serviceLabel}，请检查网络连接或地址是否可达`);
   } finally {
     window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -1091,8 +1106,8 @@ export const api = {
     return { ok: true };
   },
 
-  getAdminLogs: async () => {
-    const raw = await embyFetch<any[]>('/emby/System/Logs');
+  getAdminLogs: async (signal?: AbortSignal) => {
+    const raw = await embyFetch<any[]>('/emby/System/Logs', { signal });
     const logs: AdminLogFile[] = (Array.isArray(raw) ? raw : []).map((l) => ({
       name: l?.Name || '',
       dateModified: l?.DateModified || '',
@@ -1101,9 +1116,159 @@ export const api = {
     return { logs };
   },
 
-  getAdminLogContent: async (name: string) => {
-    const content = await embyFetch<string>(`/emby/System/Logs/Log?name=${encodeURIComponent(name)}`);
-    return { name, content: typeof content === 'string' ? content : JSON.stringify(content, null, 2) };
+  getAdminLogContent: async (
+    name: string,
+    opts?: { startIndex?: number; limit?: number; signal?: AbortSignal }
+  ): Promise<{
+    name: string;
+    content: string;
+    lineCount: number;
+    totalLines: number | null;
+    startIndex: number;
+    hasMore: boolean;
+    newestFirst: boolean;
+    truncated: boolean;
+  }> => {
+    const startIndex = Math.max(0, opts?.startIndex ?? 0);
+    const limit = Math.min(500, Math.max(50, opts?.limit ?? 300));
+    const redactLine = (line: string) =>
+      line.replace(/((?:api_key|X-Emby-Token|token)=)([^&\s"']+)/gi, '$1***');
+
+    // Primary path: Emby native paginated /Lines endpoint (~50 KB instead of 20+ MB full log)
+    try {
+      const paged = await embyFetch<{ Items?: unknown[]; TotalRecordCount?: number }>(
+        `/emby/System/Logs/${encodeURIComponent(name)}/Lines?StartIndex=${startIndex}&Limit=${limit}`,
+        { signal: opts?.signal }
+      );
+      if (paged && Array.isArray(paged.Items)) {
+        const lines = paged.Items.map((l) => redactLine(String(l ?? ''))).filter(
+          (l, idx, arr) => !(idx === 0 && l === '' && arr.length > 1)
+        );
+        const totalLines =
+          typeof paged.TotalRecordCount === 'number' && paged.TotalRecordCount >= 0
+            ? paged.TotalRecordCount
+            : null;
+        const consumed = startIndex + paged.Items.length;
+        const hasMore = totalLines !== null ? consumed < totalLines : paged.Items.length >= limit;
+        return {
+          name,
+          content: lines.join('\n'),
+          lineCount: lines.length,
+          totalLines,
+          startIndex,
+          hasMore,
+          newestFirst: true,
+          truncated: totalLines !== null ? totalLines > lines.length : hasMore,
+        };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      // Fall back to bounded stream tail only if server does not support /Lines
+      if (!(err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501))) {
+        throw err;
+      }
+    }
+
+    // Fallback path: stream /emby/System/Logs/Log and keep only a rolling 120 KB tail
+    const session = requireSession();
+    const url = `${session.serverUrl}/emby/System/Logs/Log?name=${encodeURIComponent(name)}`;
+    const res = await fetchWithFriendlyNetworkError(
+      url,
+      {
+        signal: opts?.signal,
+        headers: {
+          Accept: 'text/plain',
+          'X-Emby-Authorization': buildAuthHeader(session.accessToken),
+          ...(session.accessToken ? { 'X-Emby-Token': session.accessToken } : {}),
+        },
+      },
+      12_000,
+      'Emby 服务器'
+    );
+    if (!res.ok) {
+      throw new ApiError(res.status, `读取日志失败（HTTP ${res.status}）`);
+    }
+
+    const MAX_TAIL_BYTES = 120_000;
+    const MAX_STREAM_MS = 8_000;
+    let rawTail = '';
+    let truncated = false;
+
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let keptBytes = 0;
+      let totalBytes = 0;
+      const startedAt = Date.now();
+      try {
+        while (true) {
+          if (opts?.signal?.aborted) {
+            void reader.cancel().catch(() => {});
+            throw new DOMException('Request aborted', 'AbortError');
+          }
+          if (Date.now() - startedAt > MAX_STREAM_MS) {
+            truncated = true;
+            void reader.cancel().catch(() => {});
+            break;
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          totalBytes += value.byteLength;
+          chunks.push(value);
+          keptBytes += value.byteLength;
+          while (keptBytes > MAX_TAIL_BYTES * 2 && chunks.length > 1) {
+            const removed = chunks.shift()!;
+            keptBytes -= removed.byteLength;
+            truncated = true;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const merged = new Uint8Array(keptBytes);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      const slice =
+        merged.byteLength > MAX_TAIL_BYTES
+          ? merged.subarray(merged.byteLength - MAX_TAIL_BYTES)
+          : merged;
+      if (totalBytes > slice.byteLength) truncated = true;
+      rawTail = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+      if (truncated) {
+        const firstNl = rawTail.indexOf('\n');
+        if (firstNl >= 0) rawTail = rawTail.slice(firstNl + 1);
+      }
+    } else {
+      const full = await res.text();
+      if (full.length > MAX_TAIL_BYTES) {
+        truncated = true;
+        rawTail = full.slice(-MAX_TAIL_BYTES);
+        const firstNl = rawTail.indexOf('\n');
+        if (firstNl >= 0) rawTail = rawTail.slice(firstNl + 1);
+      } else {
+        rawTail = full;
+      }
+    }
+
+    const allLines = rawTail.split(/\r?\n/).map(redactLine);
+    const capped = allLines.length > limit ? allLines.slice(-limit) : allLines;
+    if (allLines.length > limit) truncated = true;
+    return {
+      name,
+      content: capped.join('\n'),
+      lineCount: capped.length,
+      totalLines: null,
+      startIndex: 0,
+      hasMore: false,
+      newestFirst: false,
+      truncated,
+    };
   },
 
   restartEmby: async () => {

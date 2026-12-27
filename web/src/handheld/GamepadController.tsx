@@ -116,14 +116,39 @@ export function GamepadController({
   useEffect(() => {
     if (playerOpen) return;
     let raf = 0;
+    const findScrollTarget = (): HTMLElement | Window => {
+      const trap = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-focus-trap="true"]')
+      ).pop();
+      if (!trap) return window;
+
+      // Prefer designated scrollable areas (e.g. log viewer <pre>, modal body) deepest first
+      const designated = Array.from(
+        trap.querySelectorAll<HTMLElement>('[data-gamepad-scroll="true"]')
+      ).reverse();
+      for (const el of designated) {
+        if (el.scrollHeight > el.clientHeight + 4) {
+          return el;
+        }
+      }
+      if (trap.scrollHeight > trap.clientHeight + 4) {
+        return trap;
+      }
+      // Fallback: find any overflow-y scrollable descendant inside the modal
+      const children = Array.from(trap.querySelectorAll<HTMLElement>('div, pre, ul, section'));
+      for (const el of children) {
+        if (el.scrollHeight <= el.clientHeight + 4) continue;
+        const oy = window.getComputedStyle(el).overflowY;
+        if (oy === 'auto' || oy === 'scroll') {
+          return el;
+        }
+      }
+      return trap;
+    };
     const step = () => {
       const axes = getAxesState();
       if (axes.connected && Math.abs(axes.ry) > 0.15) {
-        const trap = Array.from(
-          document.querySelectorAll<HTMLElement>('[data-focus-trap="true"]')
-        ).pop();
-        const scrollTarget =
-          trap && trap.scrollHeight > trap.clientHeight ? trap : window;
+        const scrollTarget = findScrollTarget();
         const delta = axes.ry * 18;
         if (scrollTarget === window) {
           window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });

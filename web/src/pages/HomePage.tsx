@@ -26,14 +26,22 @@ export function HomePage({ onSelectLibrary, onSelectItem, onSwitchServer }: Home
   const heroTouchStartXRef = useRef<number | null>(null);
   const [logoFailedIds, setLogoFailedIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const loadHome = useCallback(() => {
-    setLoading(true);
+    const isInitial = !hasLoadedRef.current;
+    if (isInitial) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
     setError(null);
     api
       .getHome()
       .then((res) => {
+        hasLoadedRef.current = true;
         setViews(res.views || []);
         setResume(res.resume || []);
         setNextUp(res.nextUp || []);
@@ -43,7 +51,10 @@ export function HomePage({ onSelectLibrary, onSelectItem, onSwitchServer }: Home
       .catch((err) => {
         setError(formatFriendlyError(err, '加载首页失败'));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        setRefreshing(false);
+      });
   }, []);
 
   useEffect(() => {
@@ -131,6 +142,11 @@ export function HomePage({ onSelectLibrary, onSelectItem, onSwitchServer }: Home
 
   return (
     <div className="space-y-7 pb-14">
+      {refreshing && (
+        <div className="pointer-events-none fixed right-6 top-20 z-40 rounded-full border border-sky-400/35 bg-[#0f172a]/90 px-3 py-1 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md">
+          正在刷新片库...
+        </div>
+      )}
       {/* Cinematic Hero Carousel */}
       {activeHero && (
         <section

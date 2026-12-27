@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ChevronDown,
   FileText,
   FolderSync,
   Loader2,
@@ -12,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useGamepadBrowseAction } from '../handheld';
-import { api, formatTicks } from '../lib/api';
+import { api, formatFriendlyError, formatTicks } from '../lib/api';
 import { GamepadSelect } from './GamepadSelect';
 import type {
   AdminLogFile,
@@ -28,6 +29,15 @@ interface AdminConsoleModalProps {
 
 type ConsoleTab = 'overview' | 'tasks' | 'sessions' | 'logs';
 
+const LOG_PAGE_LINES = 300;
+const LOG_MAX_LOADED_LINES = 1500;
+
+function formatLogFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
   const [tab, setTab] = useState<ConsoleTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -36,12 +46,112 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
   const [logs, setLogs] = useState<AdminLogFile[]>([]);
   const [selectedLog, setSelectedLog] = useState('');
   const [logContent, setLogContent] = useState('');
+  const [logMeta, setLogMeta] = useState<{
+    lineCount: number;
+    totalLines: number | null;
+    nextStartIndex: number;
+    hasMore: boolean;
+    newestFirst: boolean;
+    truncated: boolean;
+  } | null>(null);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logLoadingMore, setLogLoadingMore] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRestart, setConfirmRestart] = useState(false);
+
+  const logAbortRef = useRef<AbortController | null>(null);
+  const logSeqRef = useRef(0);
+  const selectedLogRef = useRef('');
+  selectedLogRef.current = selectedLog;
+
+  const cancelInFlightLog = useCallback(() => {
+    logSeqRef.current += 1;
+    if (logAbortRef.current) {
+      logAbortRef.current.abort();
+      logAbortRef.current = null;
+    }
+    setLogLoading(false);
+    setLogLoadingMore(false);
+  }, []);
+
+  const fetchLogContent = useCallback(
+    async (name: string, opts?: { append?: boolean; startIndex?: number }) => {
+      if (!name) return;
+      const append = Boolean(opts?.append);
+      const startIndex = opts?.startIndex ?? 0;
+
+      if (!append) {
+        cancelInFlightLog();
+      } else {
+        if (logAbortRef.current) {
+          logAbortRef.current.abort();
+        }
+      }
+
+      const seq = ++logSeqRef.current;
+      const controller = new AbortController();
+      logAbortRef.current = controller;
+
+      if (append) {
+        setLogLoadingMore(true);
+      } else {
+        setLogLoading(true);
+      }
+      setError(null);
+
+      try {
+        const res = await api.getAdminLogContent(name, {
+          startIndex,
+          limit: LOG_PAGE_LINES,
+          signal: controller.signal,
+        });
+        if (seq !== logSeqRef.current) return;
+
+        if (append) {
+          setLogContent((prev) => (prev ? `${prev}\n${res.content}` : res.content));
+          setLogMeta((prev) => {
+            const loaded = (prev?.lineCount ?? 0) + res.lineCount;
+            const nextStartIndex = startIndex + LOG_PAGE_LINES;
+            return {
+              lineCount: loaded,
+              totalLines: res.totalLines,
+              nextStartIndex,
+              hasMore: res.hasMore && loaded < LOG_MAX_LOADED_LINES,
+              newestFirst: res.newestFirst,
+              truncated: res.truncated || loaded < (res.totalLines ?? loaded),
+            };
+          });
+        } else {
+          setLogContent(res.content || '');
+          setLogMeta({
+            lineCount: res.lineCount,
+            totalLines: res.totalLines,
+            nextStartIndex: LOG_PAGE_LINES,
+            hasMore: res.hasMore && res.lineCount < LOG_MAX_LOADED_LINES,
+            newestFirst: res.newestFirst,
+            truncated: res.truncated,
+          });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (seq !== logSeqRef.current) return;
+        setError(formatFriendlyError(err, '读取日志失败'));
+      } finally {
+        if (seq === logSeqRef.current) {
+          if (logAbortRef.current === controller) {
+            logAbortRef.current = null;
+          }
+          setLogLoading(false);
+          setLogLoadingMore(false);
+        }
+      }
+    },
+    [cancelInFlightLog]
+  );
 
   const TABS: ConsoleTab[] = ['overview', 'tasks', 'sessions', 'logs'];
   useGamepadBrowseAction(
@@ -59,46 +169,67 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
     open
   );
 
-  const loadTab = useCallback(async (target: ConsoleTab) => {
-    setLoading(true);
-    setError(null);
-    try {
-      if (target === 'overview') {
-        const res = await api.getAdminOverview();
-        setOverview(res);
-      } else if (target === 'tasks') {
-        const res = await api.getAdminTasks();
-        setTasks(res.tasks || []);
-      } else if (target === 'sessions') {
-        const res = await api.getAdminSessions();
-        setSessions(res.sessions || []);
-      } else if (target === 'logs') {
-        const res = await api.getAdminLogs();
-        setLogs(res.logs || []);
-        if (res.logs?.length > 0) {
-          const first = res.logs[0].name;
-          setSelectedLog(first);
-          const contentRes = await api.getAdminLogContent(first);
-          setLogContent(contentRes.content || '');
-        }
+  const loadTab = useCallback(
+    async (target: ConsoleTab) => {
+      if (target !== 'logs') {
+        cancelInFlightLog();
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载控制台数据失败');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      setLoading(true);
+      setError(null);
+      try {
+        if (target === 'overview') {
+          const res = await api.getAdminOverview();
+          setOverview(res);
+        } else if (target === 'tasks') {
+          const res = await api.getAdminTasks();
+          setTasks(res.tasks || []);
+        } else if (target === 'sessions') {
+          const res = await api.getAdminSessions();
+          setSessions(res.sessions || []);
+        } else if (target === 'logs') {
+          const res = await api.getAdminLogs();
+          const list = res.logs || [];
+          setLogs(list);
+          setLoading(false);
+          if (list.length > 0) {
+            const preferred =
+              selectedLogRef.current && list.some((l) => l.name === selectedLogRef.current)
+                ? selectedLogRef.current
+                : list[0].name;
+            setSelectedLog(preferred);
+            void fetchLogContent(preferred, { append: false, startIndex: 0 });
+          } else {
+            setSelectedLog('');
+            setLogContent('');
+            setLogMeta(null);
+          }
+          return;
+        }
+      } catch (err) {
+        setError(formatFriendlyError(err, '加载控制台数据失败'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [cancelInFlightLog, fetchLogContent]
+  );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      cancelInFlightLog();
+      return;
+    }
     setMessage(null);
     setConfirmRestart(false);
-    loadTab(tab);
-  }, [open, tab, loadTab]);
+    void loadTab(tab);
+  }, [open, tab, loadTab, cancelInFlightLog]);
+
+  useEffect(() => () => cancelInFlightLog(), [cancelInFlightLog]);
 
   if (!open) return null;
 
   const handleRefreshAllLibraries = async () => {
+    if (busyKey !== null) return;
     setBusyKey('scan-all');
     setMessage(null);
     setError(null);
@@ -107,13 +238,14 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
       setMessage('已触发 Emby 全库扫描任务');
       await loadTab('overview');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '扫描失败');
+      setError(formatFriendlyError(err, '扫描失败'));
     } finally {
       setBusyKey(null);
     }
   };
 
   const handleTaskAction = async (taskId: string, action: 'start' | 'stop') => {
+    if (busyKey === `task-${taskId}`) return;
     setBusyKey(`task-${taskId}`);
     setMessage(null);
     setError(null);
@@ -121,44 +253,42 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
       if (action === 'start') await api.startAdminTask(taskId);
       else await api.stopAdminTask(taskId);
       setMessage(action === 'start' ? '任务已启动' : '已发送停止指令');
-      setTimeout(() => loadTab('tasks'), 600);
+      setTimeout(() => void loadTab('tasks'), 600);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作任务失败');
+      setError(formatFriendlyError(err, '操作任务失败'));
     } finally {
       setBusyKey(null);
     }
   };
 
   const handleStopSession = async (sessionId: string) => {
+    if (busyKey === `sess-${sessionId}`) return;
     setBusyKey(`sess-${sessionId}`);
     setMessage(null);
     setError(null);
     try {
       await api.stopAdminSession(sessionId);
       setMessage('已发送停止播放指令');
-      setTimeout(() => loadTab('sessions'), 600);
+      setTimeout(() => void loadTab('sessions'), 600);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '停止会话失败');
+      setError(formatFriendlyError(err, '停止会话失败'));
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleSelectLog = async (name: string) => {
+  const handleSelectLog = (name: string) => {
     setSelectedLog(name);
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.getAdminLogContent(name);
-      setLogContent(res.content || '');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '读取日志失败');
-    } finally {
-      setLoading(false);
-    }
+    void fetchLogContent(name, { append: false, startIndex: 0 });
+  };
+
+  const handleLoadMoreLog = () => {
+    if (!selectedLog || !logMeta?.hasMore || logLoading || logLoadingMore) return;
+    void fetchLogContent(selectedLog, { append: true, startIndex: logMeta.nextStartIndex });
   };
 
   const handleRestart = async () => {
+    if (busyKey !== null) return;
     setBusyKey('restart');
     setError(null);
     setMessage(null);
@@ -167,7 +297,7 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
       setConfirmRestart(false);
       setMessage('已发送重启 Emby 指令，服务将在数十秒内恢复');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重启失败');
+      setError(formatFriendlyError(err, '重启失败'));
     } finally {
       setBusyKey(null);
     }
@@ -195,11 +325,11 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => loadTab(tab)}
+              onClick={() => void loadTab(tab)}
               className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 text-slate-300 hover:bg-white/15 hover:text-white"
               title="刷新"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${loading || logLoading ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -224,6 +354,7 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
             <button
               key={t.id}
               type="button"
+              data-autofocus={tab === t.id ? 'true' : undefined}
               onClick={() => setTab(t.id)}
               className={`h-9 shrink-0 rounded-xl px-3.5 text-xs font-semibold transition ${
                 tab === t.id
@@ -237,7 +368,10 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
         </div>
 
         {/* Body */}
-        <div className="safe-bottom flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+        <div
+          data-gamepad-scroll="true"
+          className="safe-bottom flex-1 space-y-4 overflow-y-auto p-4 sm:p-5"
+        >
           {(message || error) && (
             <div
               className={`rounded-xl border px-3.5 py-2 text-xs ${
@@ -297,9 +431,11 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    disabled={busyKey !== null}
+                    aria-busy={busyKey !== null}
                     onClick={handleRefreshAllLibraries}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-sky-500 px-4 text-xs font-bold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+                    className={`inline-flex h-10 items-center gap-2 rounded-xl bg-sky-500 px-4 text-xs font-bold text-slate-950 transition hover:bg-sky-400 ${
+                      busyKey !== null ? 'opacity-50' : ''
+                    }`}
                   >
                     {busyKey === 'scan-all' ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -312,9 +448,13 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
                   {!confirmRestart ? (
                     <button
                       type="button"
-                      disabled={busyKey !== null}
-                      onClick={() => setConfirmRestart(true)}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/15 px-4 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                      aria-busy={busyKey !== null}
+                      onClick={() => {
+                        if (busyKey === null) setConfirmRestart(true);
+                      }}
+                      className={`inline-flex h-10 items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/15 px-4 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 ${
+                        busyKey !== null ? 'opacity-50' : ''
+                      }`}
                     >
                       <Power className="h-4 w-4" />
                       重启 Emby 服务
@@ -324,9 +464,11 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
                       <span className="text-xs text-rose-200">确认重启 Emby？</span>
                       <button
                         type="button"
-                        disabled={busyKey !== null}
+                        aria-busy={busyKey !== null}
                         onClick={handleRestart}
-                        className="h-7 rounded-lg bg-rose-600 px-2.5 text-xs font-bold text-white"
+                        className={`h-7 rounded-lg bg-rose-600 px-2.5 text-xs font-bold text-white ${
+                          busyKey !== null ? 'opacity-50' : ''
+                        }`}
                       >
                         确认
                       </button>
@@ -415,9 +557,11 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
 
                     <button
                       type="button"
-                      disabled={isBusy}
+                      aria-busy={isBusy}
                       onClick={() => handleTaskAction(task.id, running ? 'stop' : 'start')}
-                      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-50 ${
+                      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold ${
+                        isBusy ? 'opacity-50' : ''
+                      } ${
                         running
                           ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
                           : 'bg-white/10 text-white hover:bg-sky-500 hover:text-slate-950'
@@ -476,9 +620,11 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
                     {s.nowPlaying && (
                       <button
                         type="button"
-                        disabled={busyKey === `sess-${s.id}`}
+                        aria-busy={busyKey === `sess-${s.id}`}
                         onClick={() => handleStopSession(s.id)}
-                        className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                        className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 ${
+                          busyKey === `sess-${s.id}` ? 'opacity-50' : ''
+                        }`}
                       >
                         <Square className="h-3.5 w-3.5" />
                         停止播放
@@ -493,7 +639,7 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
           {tab === 'logs' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
-                <FileText className="h-4 w-4 text-sky-400" />
+                <FileText className="h-4 w-4 shrink-0 text-sky-400" />
                 <GamepadSelect
                   value={selectedLog}
                   onChange={handleSelectLog}
@@ -503,13 +649,54 @@ export function AdminConsoleModal({ open, onClose }: AdminConsoleModalProps) {
                   menuClassName="w-full"
                   options={logs.map((l) => ({
                     value: l.name,
-                    label: `${l.name}（${Math.round(l.size / 1024)} KB）`,
+                    label: `${l.name}（${formatLogFileSize(l.size)}）`,
                   }))}
                 />
               </div>
-              <pre className="max-h-[55dvh] overflow-auto whitespace-pre-wrap break-all rounded-2xl border border-white/10 bg-black/60 p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
-                {logContent || '暂无日志内容'}
-              </pre>
+
+              {logMeta && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] text-slate-300">
+                  <span>
+                    {logMeta.newestFirst ? '最新日志在前' : '末尾最新片段'} · 已展示{' '}
+                    <strong className="text-white">{logMeta.lineCount}</strong> 行
+                    {logMeta.totalLines !== null
+                      ? ` / 共 ${logMeta.totalLines.toLocaleString('zh-CN')} 行`
+                      : ''}
+                    {logMeta.truncated ? '（已按需分页读取，避免掌机卡顿）' : ''}
+                  </span>
+                  {logMeta.hasMore && (
+                    <button
+                      type="button"
+                      aria-busy={logLoadingMore}
+                      onClick={handleLoadMoreLog}
+                      className={`inline-flex h-7 items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 ${
+                        logLoadingMore ? 'opacity-60' : ''
+                      }`}
+                    >
+                      {logLoadingMore ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      {logLoadingMore ? '读取中...' : `加载更早 ${LOG_PAGE_LINES} 行`}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {logLoading ? (
+                <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/50 text-xs text-slate-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                  <span>正在快速读取最新 {LOG_PAGE_LINES} 行日志...</span>
+                </div>
+              ) : (
+                <pre
+                  data-gamepad-scroll="true"
+                  className="max-h-[50dvh] overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-white/10 bg-black/60 p-3.5 font-mono text-[11px] leading-relaxed text-slate-300"
+                >
+                  {logContent || '暂无日志内容'}
+                </pre>
+              )}
             </div>
           )}
         </div>
