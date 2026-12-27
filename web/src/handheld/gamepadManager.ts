@@ -1,4 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { logClientEvent } from '../lib/logger';
+import {
+  getNativeGamepadState,
+  isTauriRuntime,
+  type NativeGamepadSnapshot,
+} from '../lib/playerBackend';
 import { setInputMode } from './inputMode';
 import type { GamepadAxesState, GamepadButton, GamepadButtonEvent, GamepadHandler } from './types';
 
@@ -24,6 +30,28 @@ const STANDARD_BUTTON_MAP: Partial<Record<number, GamepadButton>> = {
   15: 'RIGHT',
 };
 
+/**
+ * Native Linux /dev/input/js* bitmask mapping from Rust backend
+ */
+const NATIVE_BIT_MAP: Array<[number, GamepadButton]> = [
+  [1 << 0, 'A'],
+  [1 << 1, 'B'],
+  [1 << 2, 'X'],
+  [1 << 3, 'Y'],
+  [1 << 4, 'LB'],
+  [1 << 5, 'RB'],
+  [1 << 6, 'LT'],
+  [1 << 7, 'RT'],
+  [1 << 8, 'VIEW'],
+  [1 << 9, 'MENU'],
+  [1 << 10, 'L3'],
+  [1 << 11, 'R3'],
+  [1 << 12, 'UP'],
+  [1 << 13, 'DOWN'],
+  [1 << 14, 'LEFT'],
+  [1 << 15, 'RIGHT'],
+];
+
 const REPEAT_BUTTONS = new Set<GamepadButton>(['UP', 'DOWN', 'LEFT', 'RIGHT', 'LB', 'RB']);
 const STICK_DEADZONE = 0.28;
 const TRIGGER_THRESHOLD = 0.45;
@@ -41,6 +69,10 @@ interface HoldState {
 const handlerStack: GamepadHandler[] = [];
 let rafId: number | null = null;
 let started = false;
+let lastWebPadSig = '';
+let nativeSnap: NativeGamepadSnapshot | null = null;
+let nativePollInFlight = false;
+let nativePollTimer: number | null = null;
 
 const buttonStates = new Map<GamepadButton, HoldState>();
 const axesState: GamepadAxesState = {
@@ -68,6 +100,10 @@ function applyDeadzone(value: number, dz = STICK_DEADZONE): number {
   return ((abs - dz) / (1 - dz)) * Math.sign(value);
 }
 
+function pickMaxMagnitude(a: number, b: number): number {
+  return Math.abs(b) > Math.abs(a) ? b : a;
+}
+
 function dispatch(event: GamepadButtonEvent): void {
   setInputMode('gamepad');
   for (let i = handlerStack.length - 1; i >= 0; i -= 1) {
@@ -76,31 +112,44 @@ function dispatch(event: GamepadButtonEvent): void {
   }
 }
 
-function getActiveGamepad(): Gamepad | null {
+function getConnectedWebGamepads(): Gamepad[] {
   if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-    return null;
+    return [];
   }
   const pads = navigator.getGamepads();
-  if (!pads) return null;
-  // Prefer a standard-mapped connected gamepad
-  for (const pad of pads) {
-    if (pad && pad.connected && pad.mapping === 'standard') {
-      return pad;
-    }
-  }
+  if (!pads) return [];
+  const out: Gamepad[] = [];
   for (const pad of pads) {
     if (pad && pad.connected) {
-      return pad;
+      out.push(pad);
     }
   }
-  return null;
+  const sig = out.map((p) => `${p.index}:${p.id}(${p.mapping})`).join(' | ');
+  if (sig !== lastWebPadSig) {
+    lastWebPadSig = sig;
+    logClientEvent('info', 'gamepad', `Web Gamepads (${out.length}): ${sig || '(none)'}`);
+  }
+  return out;
+}
+
+function refreshNativeGamepad(): void {
+  if (!isTauriRuntime() || nativePollInFlight) return;
+  nativePollInFlight = true;
+  void getNativeGamepadState()
+    .then((snap) => {
+      if (snap) nativeSnap = snap;
+    })
+    .finally(() => {
+      nativePollInFlight = false;
+    });
 }
 
 function poll(): void {
   const now = performance.now();
-  const pad = getActiveGamepad();
+  const webPads = getConnectedWebGamepads();
+  const hasNative = Boolean(nativeSnap && nativeSnap.connected_count > 0);
 
-  if (!pad) {
+  if (webPads.length === 0 && !hasNative) {
     axesState.connected = false;
     axesState.lx = 0;
     axesState.ly = 0;
@@ -112,31 +161,69 @@ function poll(): void {
     return;
   }
 
+  let rawLx = 0;
+  let rawLy = 0;
+  let rawRx = 0;
+  let rawRy = 0;
+  let rawLt = 0;
+  let rawRt = 0;
+  const pressedNow = new Set<GamepadButton>();
+
+  // 1. Merge ALL connected W3C Web Gamepads (never lock onto an idle pads[0] ghost slot!)
+  for (const pad of webPads) {
+    rawLx = pickMaxMagnitude(rawLx, pad.axes[0] ?? 0);
+    rawLy = pickMaxMagnitude(rawLy, pad.axes[1] ?? 0);
+    rawRx = pickMaxMagnitude(rawRx, pad.axes[2] ?? 0);
+    rawRy = pickMaxMagnitude(rawRy, pad.axes[3] ?? 0);
+    rawLt = Math.max(rawLt, pad.buttons[6]?.value ?? 0);
+    rawRt = Math.max(rawRt, pad.buttons[7]?.value ?? 0);
+
+    for (const [idxStr, btn] of Object.entries(STANDARD_BUTTON_MAP)) {
+      if (!btn) continue;
+      const idx = Number(idxStr);
+      const b = pad.buttons[idx];
+      if (!b) continue;
+      const isTrigger = btn === 'LT' || btn === 'RT';
+      const down = isTrigger ? b.value >= TRIGGER_THRESHOLD || b.pressed : b.pressed;
+      if (down) {
+        pressedNow.add(btn);
+      }
+    }
+
+    // Non-standard raw Linux Xbox 360 D-pad hat axes fallback
+    if (pad.mapping !== 'standard' && pad.axes.length >= 8) {
+      if ((pad.axes[6] ?? 0) < -0.5) pressedNow.add('LEFT');
+      if ((pad.axes[6] ?? 0) > 0.5) pressedNow.add('RIGHT');
+      if ((pad.axes[7] ?? 0) < -0.5) pressedNow.add('UP');
+      if ((pad.axes[7] ?? 0) > 0.5) pressedNow.add('DOWN');
+    }
+  }
+
+  // 2. Merge native Linux /dev/input/js* snapshot (idempotent Set union -> zero double-fires!)
+  if (nativeSnap && nativeSnap.connected_count > 0) {
+    rawLx = pickMaxMagnitude(rawLx, nativeSnap.lx);
+    rawLy = pickMaxMagnitude(rawLy, nativeSnap.ly);
+    rawRx = pickMaxMagnitude(rawRx, nativeSnap.rx);
+    rawRy = pickMaxMagnitude(rawRy, nativeSnap.ry);
+    rawLt = Math.max(rawLt, nativeSnap.lt);
+    rawRt = Math.max(rawRt, nativeSnap.rt);
+    const mask = nativeSnap.buttons_mask;
+    if (mask !== 0) {
+      for (const [bit, btn] of NATIVE_BIT_MAP) {
+        if ((mask & bit) !== 0) {
+          pressedNow.add(btn);
+        }
+      }
+    }
+  }
+
   axesState.connected = true;
-  const rawLx = pad.axes[0] ?? 0;
-  const rawLy = pad.axes[1] ?? 0;
-  const rawRx = pad.axes[2] ?? 0;
-  const rawRy = pad.axes[3] ?? 0;
   axesState.lx = applyDeadzone(rawLx);
   axesState.ly = applyDeadzone(rawLy);
   axesState.rx = applyDeadzone(rawRx);
   axesState.ry = applyDeadzone(rawRy);
-  axesState.lt = pad.buttons[6]?.value ?? 0;
-  axesState.rt = pad.buttons[7]?.value ?? 0;
-
-  const pressedNow = new Set<GamepadButton>();
-
-  for (const [idxStr, btn] of Object.entries(STANDARD_BUTTON_MAP)) {
-    if (!btn) continue;
-    const idx = Number(idxStr);
-    const b = pad.buttons[idx];
-    if (!b) continue;
-    const isTrigger = btn === 'LT' || btn === 'RT';
-    const down = isTrigger ? b.value >= TRIGGER_THRESHOLD || b.pressed : b.pressed;
-    if (down) {
-      pressedNow.add(btn);
-    }
-  }
+  axesState.lt = rawLt;
+  axesState.rt = rawRt;
 
   // Merge Left Stick directions into virtual D-pad buttons when pushed past threshold
   const stickDirThreshold = 0.55;
@@ -189,11 +276,19 @@ export function startGamepadPolling(): () => void {
     return () => {};
   }
   started = true;
+  if (isTauriRuntime()) {
+    refreshNativeGamepad();
+    nativePollTimer = window.setInterval(refreshNativeGamepad, 16);
+  }
   rafId = window.requestAnimationFrame(poll);
   return () => {
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (nativePollTimer !== null) {
+      window.clearInterval(nativePollTimer);
+      nativePollTimer = null;
     }
     started = false;
   };

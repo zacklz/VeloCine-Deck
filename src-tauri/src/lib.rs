@@ -1013,6 +1013,343 @@ struct DiagnosticBundle {
     text: String,
 }
 
+// ============================================================================
+// Native Linux /dev/input/js* multi-gamepad reader (zero external crates).
+// Merges all readable joystick devices simultaneously so Steam Input's multi-pad
+// virtual slots (e.g. js1="Xbox 360 pad 1" idle + js2="Xbox 360 pad 0" active)
+// or WebKitGTK libmanette quirks can NEVER break handheld controls.
+// ============================================================================
+#[derive(Clone, Serialize)]
+struct NativeGamepadSnapshot {
+    connected_count: u32,
+    buttons_mask: u32,
+    lx: f32,
+    ly: f32,
+    rx: f32,
+    ry: f32,
+    lt: f32,
+    rt: f32,
+    names: Vec<String>,
+}
+
+impl Default for NativeGamepadSnapshot {
+    fn default() -> Self {
+        Self {
+            connected_count: 0,
+            buttons_mask: 0,
+            lx: 0.0,
+            ly: 0.0,
+            rx: 0.0,
+            ry: 0.0,
+            lt: 0.0,
+            rt: 0.0,
+            names: Vec::new(),
+        }
+    }
+}
+
+static NATIVE_GAMEPAD_STATE: Mutex<Option<NativeGamepadSnapshot>> = Mutex::new(None);
+static GAMEPAD_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
+
+// Button bitmask positions shared with web/src/handheld/gamepadManager.ts
+#[cfg(target_os = "linux")]
+const GP_BIT_A: u32 = 1 << 0;
+#[cfg(target_os = "linux")]
+const GP_BIT_B: u32 = 1 << 1;
+#[cfg(target_os = "linux")]
+const GP_BIT_X: u32 = 1 << 2;
+#[cfg(target_os = "linux")]
+const GP_BIT_Y: u32 = 1 << 3;
+#[cfg(target_os = "linux")]
+const GP_BIT_LB: u32 = 1 << 4;
+#[cfg(target_os = "linux")]
+const GP_BIT_RB: u32 = 1 << 5;
+#[cfg(target_os = "linux")]
+const GP_BIT_LT: u32 = 1 << 6;
+#[cfg(target_os = "linux")]
+const GP_BIT_RT: u32 = 1 << 7;
+#[cfg(target_os = "linux")]
+const GP_BIT_VIEW: u32 = 1 << 8;
+#[cfg(target_os = "linux")]
+const GP_BIT_MENU: u32 = 1 << 9;
+#[cfg(target_os = "linux")]
+const GP_BIT_L3: u32 = 1 << 10;
+#[cfg(target_os = "linux")]
+const GP_BIT_R3: u32 = 1 << 11;
+#[cfg(target_os = "linux")]
+const GP_BIT_UP: u32 = 1 << 12;
+#[cfg(target_os = "linux")]
+const GP_BIT_DOWN: u32 = 1 << 13;
+#[cfg(target_os = "linux")]
+const GP_BIT_LEFT: u32 = 1 << 14;
+#[cfg(target_os = "linux")]
+const GP_BIT_RIGHT: u32 = 1 << 15;
+
+#[cfg(target_os = "linux")]
+fn start_native_gamepad_watcher() {
+    if GAMEPAD_THREAD_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct JsEvent {
+        time: u32,
+        value: i16,
+        ev_type: u8,
+        number: u8,
+    }
+
+    struct OpenPad {
+        path: String,
+        name: String,
+        fd: libc::c_int,
+        btnmap: Vec<u16>,
+        axmap: Vec<u8>,
+        buttons: [bool; 32],
+        axes: [i16; 32],
+    }
+
+    impl Drop for OpenPad {
+        fn drop(&mut self) {
+            unsafe {
+                libc::close(self.fd);
+            }
+        }
+    }
+
+    const JS_EVENT_BUTTON: u8 = 0x01;
+    const JS_EVENT_AXIS: u8 = 0x02;
+    const JS_EVENT_INIT: u8 = 0x80;
+
+    // Linux joystick ioctls (x86_64 / aarch64)
+    const JSIOCGAXES: libc::c_ulong = 0x8001_6a11;
+    const JSIOCGBUTTONS: libc::c_ulong = 0x8001_6a12;
+    const JSIOCGNAME_128: libc::c_ulong = 0x8080_6a13;
+    const JSIOCGAXMAP: libc::c_ulong = 0x8040_6a32;
+    const JSIOCGBTNMAP: libc::c_ulong = 0x8400_6a34;
+
+    fn try_open_pad(path: &str) -> Option<OpenPad> {
+        let cpath = CString::new(path).ok()?;
+        let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+        if fd < 0 {
+            return None;
+        }
+        let mut n_axes: u8 = 0;
+        let mut n_btns: u8 = 0;
+        let mut name_buf = [0u8; 128];
+        let mut ax_buf = [0u8; 64];
+        let mut btn_buf = [0u16; 512];
+        unsafe {
+            let _ = libc::ioctl(fd, JSIOCGAXES as _, &mut n_axes);
+            let _ = libc::ioctl(fd, JSIOCGBUTTONS as _, &mut n_btns);
+            let _ = libc::ioctl(fd, JSIOCGNAME_128 as _, name_buf.as_mut_ptr());
+            let _ = libc::ioctl(fd, JSIOCGAXMAP as _, ax_buf.as_mut_ptr());
+            let _ = libc::ioctl(fd, JSIOCGBTNMAP as _, btn_buf.as_mut_ptr());
+        }
+        let end = name_buf.iter().position(|&b| b == 0).unwrap_or(name_buf.len());
+        let name = String::from_utf8_lossy(&name_buf[..end]).trim().to_string();
+        let axmap = ax_buf[..(n_axes as usize).min(32)].to_vec();
+        let btnmap = btn_buf[..(n_btns as usize).min(32)].to_vec();
+        // Initialize LT/RT axes to resting (-32767) if present so they don't appear half-pressed at 0
+        let mut axes = [0i16; 32];
+        for (i, &code) in axmap.iter().enumerate() {
+            if code == 2 || code == 5 {
+                axes[i] = -32767;
+            }
+        }
+        Some(OpenPad {
+            path: path.to_string(),
+            name,
+            fd,
+            btnmap,
+            axmap,
+            buttons: [false; 32],
+            axes,
+        })
+    }
+
+    std::thread::spawn(move || {
+        let mut pads: Vec<OpenPad> = Vec::new();
+        let mut last_scan = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut last_logged_sig = String::new();
+
+        loop {
+            // Rescan /dev/input/js0..js15 every 1.5s to pick up hot-plugged / Steam Input virtual pads
+            if last_scan.elapsed() >= std::time::Duration::from_millis(1500) {
+                last_scan = std::time::Instant::now();
+                // Drop pads whose device node disappeared
+                pads.retain(|p| std::path::Path::new(&p.path).exists());
+                for idx in 0..16 {
+                    let path = format!("/dev/input/js{idx}");
+                    if pads.iter().any(|p| p.path == path) {
+                        continue;
+                    }
+                    if let Some(pad) = try_open_pad(&path) {
+                        pads.push(pad);
+                    }
+                }
+                let sig = pads
+                    .iter()
+                    .map(|p| format!("{}:{}", p.path, p.name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if sig != last_logged_sig {
+                    last_logged_sig = sig.clone();
+                    append_gl_log(&format!(
+                        "native gamepad watcher active ({} pads): [{}]",
+                        pads.len(),
+                        sig
+                    ));
+                }
+            }
+
+            // Drain all pending events from every open pad
+            let mut disconnected: Vec<usize> = Vec::new();
+            for (pi, pad) in pads.iter_mut().enumerate() {
+                let mut ev = JsEvent {
+                    time: 0,
+                    value: 0,
+                    ev_type: 0,
+                    number: 0,
+                };
+                loop {
+                    let n = unsafe {
+                        libc::read(
+                            pad.fd,
+                            (&mut ev as *mut JsEvent) as *mut c_void,
+                            std::mem::size_of::<JsEvent>(),
+                        )
+                    };
+                    if n == std::mem::size_of::<JsEvent>() as isize {
+                        let base_type = ev.ev_type & !JS_EVENT_INIT;
+                        let idx = ev.number as usize;
+                        if base_type == JS_EVENT_BUTTON && idx < pad.buttons.len() {
+                            pad.buttons[idx] = ev.value != 0;
+                        } else if base_type == JS_EVENT_AXIS && idx < pad.axes.len() {
+                            pad.axes[idx] = ev.value;
+                        }
+                    } else if n < 0 {
+                        let err = std::io::Error::last_os_error();
+                        if err.raw_os_error() == Some(libc::EAGAIN)
+                            || err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                        {
+                            break;
+                        }
+                        disconnected.push(pi);
+                        break;
+                    } else {
+                        disconnected.push(pi);
+                        break;
+                    }
+                }
+            }
+            for pi in disconnected.into_iter().rev() {
+                pads.remove(pi);
+            }
+
+            // Merge live state across ALL connected pads (union buttons, max-magnitude axes)
+            let mut snap = NativeGamepadSnapshot::default();
+            snap.connected_count = pads.len() as u32;
+            let pick_max = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
+
+            for pad in &pads {
+                snap.names.push(format!("{} ({})", pad.name, pad.path));
+                for (bi, &down) in pad.buttons.iter().enumerate() {
+                    if !down {
+                        continue;
+                    }
+                    let code = pad.btnmap.get(bi).copied().unwrap_or(0);
+                    let bit = match code {
+                        0x130 => GP_BIT_A,    // BTN_SOUTH / BTN_A
+                        0x131 => GP_BIT_B,    // BTN_EAST / BTN_B
+                        0x133 => GP_BIT_X,    // BTN_NORTH / BTN_X (Xbox physical X)
+                        0x134 => GP_BIT_Y,    // BTN_WEST / BTN_Y (Xbox physical Y)
+                        0x136 => GP_BIT_LB,   // BTN_TL
+                        0x137 => GP_BIT_RB,   // BTN_TR
+                        0x138 => GP_BIT_LT,   // BTN_TL2
+                        0x139 => GP_BIT_RT,   // BTN_TR2
+                        0x13a => GP_BIT_VIEW, // BTN_SELECT
+                        0x13b => GP_BIT_MENU, // BTN_START
+                        0x13d => GP_BIT_L3,   // BTN_THUMBL
+                        0x13e => GP_BIT_R3,   // BTN_THUMBR
+                        0x220 => GP_BIT_UP,   // BTN_DPAD_UP
+                        0x221 => GP_BIT_DOWN, // BTN_DPAD_DOWN
+                        0x222 => GP_BIT_LEFT, // BTN_DPAD_LEFT
+                        0x223 => GP_BIT_RIGHT,// BTN_DPAD_RIGHT
+                        _ => 0,
+                    };
+                    snap.buttons_mask |= bit;
+                }
+                for (ai, &raw) in pad.axes.iter().enumerate() {
+                    let Some(&code) = pad.axmap.get(ai) else {
+                        continue;
+                    };
+                    let norm = (raw as f32 / 32767.0).clamp(-1.0, 1.0);
+                    match code {
+                        0 => snap.lx = pick_max(snap.lx, norm),       // ABS_X
+                        1 => snap.ly = pick_max(snap.ly, norm),       // ABS_Y
+                        2 => {
+                            // ABS_Z (LT trigger: -32767..32767 -> 0..1)
+                            let t = ((norm + 1.0) * 0.5).clamp(0.0, 1.0);
+                            if t > snap.lt {
+                                snap.lt = t;
+                            }
+                            if t >= 0.45 {
+                                snap.buttons_mask |= GP_BIT_LT;
+                            }
+                        }
+                        3 => snap.rx = pick_max(snap.rx, norm),       // ABS_RX
+                        4 => snap.ry = pick_max(snap.ry, norm),       // ABS_RY
+                        5 => {
+                            // ABS_RZ (RT trigger: -32767..32767 -> 0..1)
+                            let t = ((norm + 1.0) * 0.5).clamp(0.0, 1.0);
+                            if t > snap.rt {
+                                snap.rt = t;
+                            }
+                            if t >= 0.45 {
+                                snap.buttons_mask |= GP_BIT_RT;
+                            }
+                        }
+                        16 => {
+                            // ABS_HAT0X (D-Pad Left / Right)
+                            if raw < -16000 {
+                                snap.buttons_mask |= GP_BIT_LEFT;
+                            } else if raw > 16000 {
+                                snap.buttons_mask |= GP_BIT_RIGHT;
+                            }
+                        }
+                        17 => {
+                            // ABS_HAT0Y (D-Pad Up / Down)
+                            if raw < -16000 {
+                                snap.buttons_mask |= GP_BIT_UP;
+                            } else if raw > 16000 {
+                                snap.buttons_mask |= GP_BIT_DOWN;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            if let Ok(mut guard) = NATIVE_GAMEPAD_STATE.lock() {
+                *guard = Some(snap);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    });
+}
+
+#[tauri::command]
+fn gamepad_get_native_state() -> Result<NativeGamepadSnapshot, String> {
+    #[cfg(target_os = "linux")]
+    start_native_gamepad_watcher();
+    let guard = NATIVE_GAMEPAD_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Ok(guard.clone().unwrap_or_default())
+}
+
 #[tauri::command]
 fn client_log(level: String, scope: String, message: String) -> Result<(), String> {
     if let Some(dir) = cache_dir_path() {
@@ -1077,6 +1414,19 @@ fn collect_diagnostic_logs() -> Result<DiagnosticBundle, String> {
         parts.push(format!(
             "=== Audio Routing (PipeWire/PulseAudio) ===\nDefault Sink: {def_sink}\nSinks:\n{sinks}"
         ));
+        if let Ok(guard) = NATIVE_GAMEPAD_STATE.lock() {
+            if let Some(ref gp) = *guard {
+                parts.push(format!(
+                    "=== Native Gamepads (/dev/input/js*) ===\nCount: {}\nDevices: {}",
+                    gp.connected_count,
+                    if gp.names.is_empty() {
+                        "(none)".into()
+                    } else {
+                        gp.names.join(" | ")
+                    }
+                ));
+            }
+        }
     }
 
     let mut saved_path = String::new();
@@ -1142,7 +1492,10 @@ pub fn run() {
         })
         .setup(|app| {
             #[cfg(target_os = "linux")]
-            setup_embedded_mpv_surface(app);
+            {
+                setup_embedded_mpv_surface(app);
+                start_native_gamepad_watcher();
+            }
             let _ = app;
             Ok(())
         })
@@ -1160,6 +1513,7 @@ pub fn run() {
             mpv_get_last_error,
             client_log,
             collect_diagnostic_logs,
+            gamepad_get_native_state,
             open_steam_keyboard,
             close_steam_keyboard
         ])

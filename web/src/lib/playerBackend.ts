@@ -105,6 +105,28 @@ export async function collectDiagnosticLogs(): Promise<{
   }
 }
 
+export interface NativeGamepadSnapshot {
+  connected_count: number;
+  buttons_mask: number;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  lt: number;
+  rt: number;
+  names: string[];
+}
+
+export async function getNativeGamepadState(): Promise<NativeGamepadSnapshot | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<NativeGamepadSnapshot>('gamepad_get_native_state');
+  } catch {
+    return null;
+  }
+}
+
 export function createMpvBackend(): IPlayerBackend | null {
   const invoke = getTauriInvoke();
   if (!invoke) return null;
