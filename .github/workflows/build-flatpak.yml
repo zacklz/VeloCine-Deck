@@ -59,11 +59,11 @@ jobs:
             flatpak/cargo-sources.json
             flatpak/node-sources.json
 
-      - name: Install Flatpak & GNOME 51 SDK
+      - name: Install Flatpak, flatpak-builder & GNOME 51 SDK
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y flatpak
+          sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub \
             org.flatpak.Builder \
@@ -77,15 +77,14 @@ jobs:
           flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
             appstream flatpak/io.github.zacklz.VeloCineDeck.metainfo.xml
 
-      - name: Build Flatpak with org.flatpak.Builder
+      - name: Build Flatpak with flatpak-builder
         run: |
           set -euo pipefail
-          flatpak run --user org.flatpak.Builder \
+          flatpak-builder \
             --user \
             --force-clean \
             --sandbox \
             --repo=repo \
-            --install-deps-from=flathub \
             builddir \
             flatpak/io.github.zacklz.VeloCineDeck.yml
 
