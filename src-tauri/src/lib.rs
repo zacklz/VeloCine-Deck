@@ -208,7 +208,8 @@ impl MpvHandle {
         }
         // vo=libmpv routes every frame into our GtkGLArea OpenGL render context.
         let _ = handle.set_prop("vo", "libmpv");
-        let _ = handle.set_prop("hwdec", "auto-safe");
+        // Prefer VA-API / Vulkan Video hardware decoding (handles 4K 10-bit HEVC/AV1 at 1.5x-2x smoothly on handheld APUs).
+        let _ = handle.set_prop("hwdec", "vaapi,vaapi-copy,vulkan-copy,auto-safe");
         let _ = handle.set_prop("keep-open", "yes");
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
@@ -223,6 +224,11 @@ impl MpvHandle {
         let _ = handle.set_prop("audio-device", "auto");
         let _ = handle.set_prop("audio-stream-silence", "no");
         let _ = handle.set_prop("audio-client-name", "VeloCine Deck");
+        // Generous streaming read-ahead cache for high-bitrate 4K cloud STRM streams (including 1.5x-2x speed).
+        let _ = handle.set_prop("cache", "yes");
+        let _ = handle.set_prop("demuxer-max-bytes", "150MiB");
+        let _ = handle.set_prop("demuxer-max-back-bytes", "50MiB");
+        let _ = handle.set_prop("demuxer-readahead-secs", "25");
         let _ = handle.set_prop("network-timeout", "20");
         let _ = handle.set_prop(
             "stream-lavf-o",
@@ -322,6 +328,7 @@ static AUDIO_WATCHER_PID: AtomicU32 = AtomicU32::new(0);
 fn run_system_pactl(args: &[&str]) -> Option<String> {
     let out = std::process::Command::new("pactl")
         .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_PRELOAD")
         .env_remove("APPIMAGE")
         .env_remove("APPDIR")
         .args(args)
@@ -949,6 +956,7 @@ fn send_steam_uri(uri: &str) {
         if !home.is_empty() && std::path::Path::new(bin).is_file() {
             if std::process::Command::new(bin)
                 .env_remove("LD_LIBRARY_PATH")
+                .env_remove("LD_PRELOAD")
                 .env_remove("APPIMAGE")
                 .env_remove("APPDIR")
                 .arg("-ifrunning")
@@ -967,6 +975,7 @@ fn send_steam_uri(uri: &str) {
     // Fallback: /usr/bin/steam -ifrunning, then xdg-open
     if std::process::Command::new("steam")
         .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_PRELOAD")
         .env_remove("APPIMAGE")
         .env_remove("APPDIR")
         .arg("-ifrunning")
