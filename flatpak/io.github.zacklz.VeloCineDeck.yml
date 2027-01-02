@@ -59,6 +59,7 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DBUILD_STATIC=OFF
       - -DBUILD_BINARY=OFF
       - -DBUILD_TESTING=OFF
@@ -72,6 +73,7 @@ modules:
   - name: libplacebo
     buildsystem: meson
     config-opts:
+      - -Dlibdir=lib
       - -Ddemos=false
       - -Dtests=false
       - -Dvulkan=enabled
@@ -89,6 +91,7 @@ modules:
       - /share/icons
       - /share/zsh
     config-opts:
+      - -Dlibdir=lib
       - -Dlibmpv=true
       - -Dcplayer=false
       - -Dbuild-date=false
