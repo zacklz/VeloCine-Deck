@@ -215,6 +215,12 @@ impl MpvHandle {
         let _ = handle.set_prop("force-window", "no");
         let _ = handle.set_prop("ytdl", "no");
         let _ = handle.set_prop("sid", "no");
+        let _ = handle.set_prop("sub-auto", "no");
+        let _ = handle.set_prop("sub-visibility", "yes");
+        let _ = handle.set_prop("sub-font", "Noto Sans CJK SC");
+        let _ = handle.set_prop("sub-scale", "1.0");
+        let _ = handle.set_prop("sub-pos", "96");
+        let _ = handle.set_prop("blend-subtitles", "no");
         let _ = handle.set_prop("ao", "pulse,alsa");
         let _ = handle.set_prop("audio-device", "auto");
         let _ = handle.set_prop("audio-stream-silence", "no");
@@ -847,6 +853,7 @@ fn mpv_set_track(state: State<MpvState>, kind: String, id: Option<i64>) -> Resul
             Some(tid) if tid > 0 => mpv.set_prop(prop, &tid.to_string())?,
             _ => mpv.set_prop(prop, "no")?,
         }
+        NEED_RENDER.store(true, Ordering::Release);
     }
     Ok(())
 }
@@ -856,6 +863,26 @@ fn mpv_set_sub_delay(state: State<MpvState>, delay_sec: f64) -> Result<(), Strin
     let guard = state.mpv.lock().map_err(|e| e.to_string())?;
     if let Some(mpv) = guard.as_ref() {
         mpv.set_prop("sub-delay", &format!("{delay_sec:.2}"))?;
+        NEED_RENDER.store(true, Ordering::Release);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn mpv_set_sub_style(
+    state: State<MpvState>,
+    scale: f64,
+    pos: i64,
+    bg: bool,
+) -> Result<(), String> {
+    let guard = state.mpv.lock().map_err(|e| e.to_string())?;
+    if let Some(mpv) = guard.as_ref() {
+        let clamped_scale = scale.clamp(0.5, 2.5);
+        let clamped_pos = pos.clamp(50, 100);
+        let _ = mpv.set_prop("sub-scale", &format!("{clamped_scale:.2}"));
+        let _ = mpv.set_prop("sub-pos", &clamped_pos.to_string());
+        let _ = mpv.set_prop("sub-back-color", if bg { "#AA000000" } else { "#00000000" });
+        NEED_RENDER.store(true, Ordering::Release);
     }
     Ok(())
 }
@@ -1508,6 +1535,7 @@ pub fn run() {
             mpv_set_speed,
             mpv_set_track,
             mpv_set_sub_delay,
+            mpv_set_sub_style,
             mpv_stop,
             mpv_get_stats,
             mpv_get_last_error,

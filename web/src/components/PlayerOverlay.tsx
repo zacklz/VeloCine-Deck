@@ -203,6 +203,7 @@ export function PlayerOverlay({
   const mpvLoadAtRef = useRef<number>(0);
   const mpvOpenedRef = useRef<boolean>(false);
   const [mpvStats, setMpvStats] = useState<MpvStatsSnapshot | null>(null);
+  const [mpvMediaReadySeq, setMpvMediaReadySeq] = useState(0);
   const currentTimeRef = useRef(0);
   const playingRef = useRef(false);
   const eofTriggeredRef = useRef(false);
@@ -305,6 +306,18 @@ export function PlayerOverlay({
         : false;
 
   const hasSubtitles = Boolean(source && source.subtitleStreams.length > 0);
+  const activeSubtitleStream = useMemo(
+    () =>
+      source && selectedSubIdx !== null
+        ? source.subtitleStreams.find((s) => s.index === selectedSubIdx) ?? null
+        : null,
+    [source, selectedSubIdx]
+  );
+  // In native libmpv direct mode, render ALL embedded subtitles (ASS/SRT/PGS/VobSub) directly inside libmpv
+  // to avoid Emby server-side VTT extraction timeouts on STRM/cloud files and preserve full ASS styling.
+  const useMpvNativeSub = Boolean(
+    mpvBackend && mode === 'direct' && burnSubIdx === null && activeSubtitleStream && !activeSubtitleStream.isExternal
+  );
 
   const processedDanmuComments = useMemo(
     () =>
@@ -456,7 +469,8 @@ export function PlayerOverlay({
             pickPreferredSubtitle(
               first.subtitleStreams,
               preferences.defaultSubtitleLang,
-              first.defaultSubtitleStreamIndex
+              first.defaultSubtitleStreamIndex,
+              Boolean(mpvBackend)
             )
           );
           if (first.runTimeTicks) {
@@ -707,9 +721,9 @@ export function PlayerOverlay({
     }
   }, [source, mode, hlsAudioReloadKey, burnSubIdx, item.Id]);
 
-  // Load selected text subtitle VTT
+  // Load selected text subtitle VTT (only when NOT rendered natively by libmpv)
   useEffect(() => {
-    if (!source || selectedSubIdx === null || burnSubIdx !== null) {
+    if (!source || selectedSubIdx === null || burnSubIdx !== null || useMpvNativeSub) {
       setVttCues([]);
       setSubError(null);
       setSubLoading(false);
@@ -746,7 +760,7 @@ export function PlayerOverlay({
     return () => {
       active = false;
     };
-  }, [source, selectedSubIdx, burnSubIdx]);
+  }, [source, selectedSubIdx, burnSubIdx, useMpvNativeSub]);
 
   // Screen WakeLock while playing
   useEffect(() => {
@@ -894,7 +908,10 @@ export function PlayerOverlay({
         if (Number.isFinite(stats.position_sec)) setCurrentTime(stats.position_sec);
         const hasMedia = (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) || stats.width > 0;
         if (hasMedia) {
-          mpvOpenedRef.current = true;
+          if (!mpvOpenedRef.current) {
+            mpvOpenedRef.current = true;
+            setMpvMediaReadySeq((n) => n + 1);
+          }
           if (Number.isFinite(stats.duration_sec) && stats.duration_sec > 0) {
             setDuration(stats.duration_sec);
           }
@@ -946,7 +963,7 @@ export function PlayerOverlay({
     };
   }, [mpvBackend, nextEpisode, onSelectEpisode]);
 
-  // Sync audio & graphical subtitle tracks directly to libmpv without restarting playback
+  // Sync audio & embedded subtitle tracks directly to libmpv without restarting playback
   useEffect(() => {
     if (!mpvBackend || !source || mode !== 'direct') return;
     if (selectedAudioIdx === undefined) return;
@@ -954,35 +971,45 @@ export function PlayerOverlay({
     if (audioPos >= 0) {
       void mpvBackend.setTrack('audio', audioPos + 1);
     }
-  }, [mpvBackend, source, mode, selectedAudioIdx]);
+  }, [mpvBackend, source, mode, selectedAudioIdx, mpvMediaReadySeq]);
 
   useEffect(() => {
     if (!mpvBackend || !source || mode !== 'direct') return;
-    if (selectedSubIdx === null) {
+    if (!useMpvNativeSub || !activeSubtitleStream) {
       void mpvBackend.setTrack('sub', null);
       return;
     }
-    const subPos = source.subtitleStreams.findIndex((s) => s.index === selectedSubIdx);
-    const sub = subPos >= 0 ? source.subtitleStreams[subPos] : null;
-    if (!sub) {
-      void mpvBackend.setTrack('sub', null);
-      return;
-    }
-    // Use mpv native renderer for graphical/PGS/VobSub tracks; disable mpv sid when HTML VTT renders text subtitles to prevent double subtitles
-    if (sub.isGraphical && !sub.isExternal) {
-      const embeddedSubs = source.subtitleStreams.filter((s) => !s.isExternal);
-      const mpvSid = embeddedSubs.findIndex((s) => s.index === selectedSubIdx) + 1;
-      void mpvBackend.setTrack('sub', mpvSid > 0 ? mpvSid : null);
-    } else {
-      void mpvBackend.setTrack('sub', null);
-    }
-  }, [mpvBackend, source, mode, selectedSubIdx]);
+    const embeddedSubs = source.subtitleStreams.filter((s) => !s.isExternal);
+    const mpvSid = embeddedSubs.findIndex((s) => s.index === activeSubtitleStream.index) + 1;
+    logClientEvent(
+      'info',
+      'subtitle',
+      `mpv native sub select sid=${mpvSid} embyIdx=${activeSubtitleStream.index} codec=${activeSubtitleStream.codec}`
+    );
+    void mpvBackend.setTrack('sub', mpvSid > 0 ? mpvSid : null);
+  }, [mpvBackend, source, mode, useMpvNativeSub, activeSubtitleStream, mpvMediaReadySeq]);
 
-  // Sync subtitle delay to libmpv in native mode
+  // Sync subtitle delay & style to libmpv in native mode
   useEffect(() => {
     if (!mpvBackend) return;
     void mpvBackend.setSubDelay(subOffsetSec);
-  }, [mpvBackend, subOffsetSec]);
+  }, [mpvBackend, subOffsetSec, mpvMediaReadySeq]);
+
+  useEffect(() => {
+    if (!mpvBackend) return;
+    const scaleMap: Record<'sm' | 'md' | 'lg' | 'xl', number> = {
+      sm: 0.75,
+      md: 1.0,
+      lg: 1.25,
+      xl: 1.55,
+    };
+    const posMap: Record<'low' | 'mid' | 'high', number> = {
+      low: 98,
+      mid: 90,
+      high: 82,
+    };
+    void mpvBackend.setSubStyle(scaleMap[subSize], posMap[subBottom], subBg);
+  }, [mpvBackend, subSize, subBottom, subBg, mpvMediaReadySeq]);
 
   const togglePlay = useCallback(() => {
     if (mpvBackend) {
@@ -1186,7 +1213,8 @@ export function PlayerOverlay({
       pickPreferredSubtitle(
         nextSrc.subtitleStreams,
         preferences.defaultSubtitleLang,
-        nextSrc.defaultSubtitleStreamIndex
+        nextSrc.defaultSubtitleStreamIndex,
+        Boolean(mpvBackend)
       )
     );
     setBurnSubIdx(null);
@@ -2669,7 +2697,14 @@ export function PlayerOverlay({
               掉帧统计: {videoStats?.dropped ?? 0} / {videoStats?.total ?? 0}
             </div>
             <div>
-              字幕: {burnSubIdx !== null ? '转码内嵌' : selectedSubIdx !== null ? `${vttCues.length} 条已缓存` : '已关闭'}
+              字幕:{' '}
+              {burnSubIdx !== null
+                ? '转码内嵌'
+                : useMpvNativeSub && activeSubtitleStream
+                  ? `libmpv 原生渲染 (${activeSubtitleStream.codec.toUpperCase()})`
+                  : selectedSubIdx !== null
+                    ? `${vttCues.length} 条已缓存`
+                    : '已关闭'}
             </div>
             <div>
               片头片尾:{' '}
@@ -3521,21 +3556,27 @@ export function PlayerOverlay({
                     </button>
 
                     {source?.subtitleStreams.map((sub) => {
-                      const isActive =
-                        (sub.isGraphical && burnSubIdx === sub.index) ||
-                        (!sub.isGraphical && selectedSubIdx === sub.index && burnSubIdx === null);
-                      const tag = sub.isGraphical
-                        ? '[图形字幕 · 需兼容模式]'
-                        : sub.isExternal
-                          ? '[外挂]'
-                          : '[内封]';
+                      const canNativeMpv = Boolean(mpvBackend && mode === 'direct' && !sub.isExternal);
+                      const isActive = canNativeMpv
+                        ? selectedSubIdx === sub.index && burnSubIdx === null
+                        : (sub.isGraphical && burnSubIdx === sub.index) ||
+                          (!sub.isGraphical && selectedSubIdx === sub.index && burnSubIdx === null);
+                      const tag = canNativeMpv
+                        ? sub.isGraphical
+                          ? '[图形字幕 · 原生渲染]'
+                          : '[内封 · 原生渲染]'
+                        : sub.isGraphical
+                          ? '[图形字幕 · 需兼容模式]'
+                          : sub.isExternal
+                            ? '[外挂]'
+                            : '[内封]';
 
                       return (
                         <button
                           key={sub.index}
                           type="button"
                           onClick={() => {
-                            if (sub.isGraphical) {
+                            if (sub.isGraphical && !canNativeMpv) {
                               const targetMode = mode === 'direct' ? '1080p8m' : mode;
                               switchModePreserveTime(targetMode, sub.index);
                             } else {

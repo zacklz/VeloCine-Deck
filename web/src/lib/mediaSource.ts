@@ -289,34 +289,36 @@ function isKoreanStream(s: EmbyStream): boolean {
 export function pickPreferredSubtitle(
   subs: EmbyStream[],
   pref: SubtitleLangPref = 'zh',
-  embyDefaultIdx?: number
+  embyDefaultIdx?: number,
+  allowGraphical = false
 ): number | null {
   if (pref === 'off') return null;
   const textSubs = subs.filter((s) => !s.isGraphical);
-  if (textSubs.length === 0) return null;
+  const candidates = textSubs.length > 0 ? textSubs : allowGraphical ? subs : [];
+  if (candidates.length === 0) return null;
 
   const fallback =
-    textSubs.find((s) => s.index === embyDefaultIdx) ||
-    textSubs.find((s) => s.isDefault) ||
-    textSubs[0];
+    candidates.find((s) => s.index === embyDefaultIdx) ||
+    candidates.find((s) => s.isDefault) ||
+    candidates[0];
 
   if (pref === 'default') return fallback.index;
   if (pref === 'zh_en') {
-    const bi = textSubs.find(isBilingualStream);
+    const bi = candidates.find(isBilingualStream);
     if (bi) return bi.index;
-    const zh = textSubs.find(isChineseStream);
+    const zh = candidates.find(isChineseStream);
     return (zh || fallback).index;
   }
   if (pref === 'zh') {
-    const zh = textSubs.find(isChineseStream);
+    const zh = candidates.find(isChineseStream);
     return (zh || fallback).index;
   }
   if (pref === 'en') {
-    const en = textSubs.find(isEnglishStream);
+    const en = candidates.find(isEnglishStream);
     return (en || fallback).index;
   }
   if (pref === 'ja') {
-    const ja = textSubs.find(isJapaneseStream);
+    const ja = candidates.find(isJapaneseStream);
     return (ja || fallback).index;
   }
   return fallback.index;

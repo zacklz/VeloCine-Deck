@@ -27,6 +27,7 @@ export interface IPlayerBackend {
   setSpeed(speed: number): Promise<void>;
   setTrack(kind: 'audio' | 'sub', id: number | null): Promise<void>;
   setSubDelay(delaySec: number): Promise<void>;
+  setSubStyle(scale: number, pos: number, bg: boolean): Promise<void>;
   stop(): Promise<void>;
   getStats(): Promise<MpvStatsSnapshot | null>;
 }
@@ -141,6 +142,7 @@ export function createMpvBackend(): IPlayerBackend | null {
     setSpeed: (speed) => invoke('mpv_set_speed', { speed }),
     setTrack: (kind, id) => invoke('mpv_set_track', { kind, id }),
     setSubDelay: (delaySec) => invoke('mpv_set_sub_delay', { delaySec }),
+    setSubStyle: (scale, pos, bg) => invoke('mpv_set_sub_style', { scale, pos, bg }),
     stop: () => invoke('mpv_stop'),
     getStats: () => invoke<MpvStatsSnapshot | null>('mpv_get_stats'),
   };
