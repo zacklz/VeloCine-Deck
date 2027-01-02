@@ -106,10 +106,13 @@ modules:
       env:
         CARGO_HOME: /run/build/velocine-deck/cargo
         RUSTFLAGS: -L /app/lib
+        XDG_CACHE_HOME: /run/build/velocine-deck/flatpak-node/cache
+        npm_config_cache: /run/build/velocine-deck/flatpak-node/npm-cache
         npm_config_offline: 'true'
         npm_config_nodedir: /usr/lib/sdk/node22
+        ESBUILD_BINARY_PATH: /run/build/velocine-deck/flatpak-node/cache/esbuild/bin/esbuild-current
     build-commands:
-      - npm --prefix web ci --offline --cache "$PWD/flatpak-node/npm-cache" --no-audit --no-fund
+      - npm --prefix web ci --offline --no-audit --no-fund
       - npm --prefix web run build
       - cargo --offline build --release --manifest-path src-tauri/Cargo.toml
       - install -Dm755 src-tauri/target/release/velocine-deck /app/bin/velocine-deck

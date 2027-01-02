@@ -25,17 +25,15 @@
     </p>
     <ul>
       <li>Full 16-button gamepad spatial focus navigation with automatic mouse/touch switching</li>
+      <li xml:lang="zh_CN">完整 16 键手柄空间焦点导航，触屏/鼠标与手柄模式自动无缝切换</li>
       <li>Native libmpv hardware decoding (VA-API / Vulkan) for 4K 10-bit HEVC, AV1, and STRM direct streams</li>
+      <li xml:lang="zh_CN">内置 libmpv 硬件解码（VA-API / Vulkan），原生支持 4K 10-bit HEVC、AV1 与 STRM 直链播放</li>
       <li>Native embedded ASS, SRT, and PGS subtitle rendering with size, position, and delay controls</li>
+      <li xml:lang="zh_CN">内封 ASS 特效字幕、SRT 与 PGS 图形字幕原生渲染，支持字号、位置、黑底与时间偏移微调</li>
       <li>Optional Danmu (barrage comment) API integration, intro/credits skip, and playback progress sync</li>
+      <li xml:lang="zh_CN">可选配置第三方弹幕 API，支持片头片尾跳过、自动连播与 Emby 播放进度同步</li>
       <li>Automatic PulseAudio / PipeWire audio sink switching for USB-C XR glasses and Bluetooth headsets</li>
-    </ul>
-    <ul xml:lang="zh_CN">
-      <li>完整 16 键手柄空间焦点导航，触屏/鼠标与手柄模式自动无缝切换</li>
-      <li>内置 libmpv 硬件解码（VA-API / Vulkan），原生支持 4K 10-bit HEVC、AV1 与 STRM 直链播放</li>
-      <li>内封 ASS 特效字幕、SRT 与 PGS 图形字幕原生渲染，支持字号、位置、黑底与时间偏移微调</li>
-      <li>可选配置第三方弹幕 API，支持片头片尾跳过、自动连播与 Emby 播放进度同步</li>
-      <li>自动跟随系统默认音频输出，拔插 USB-C AR 眼镜与蓝牙耳机无缝切换声音</li>
+      <li xml:lang="zh_CN">自动跟随系统默认音频输出，拔插 USB-C AR 眼镜与蓝牙耳机无缝切换声音</li>
     </ul>
   </description>
 
