@@ -75,6 +75,7 @@ jobs:
           # Remove Ubuntu 22.04's libva 1.14 so host Mesa VA-API 1.24+ drivers (SteamOS/Arch/Fedora) load cleanly
           echo "--- Removing stale bundled libva*.so* ---"
           find squashfs-root -name 'libva*.so*' -print -delete || true
+          chmod -R a+rX squashfs-root
           echo "--- Repacking AppImage ---"
           APPIMAGETOOL=$(find "$HOME/.cache/tauri" -maxdepth 2 -name 'appimagetool*.AppImage' -type f | head -n1 || true)
           if [ -z "$APPIMAGETOOL" ]; then

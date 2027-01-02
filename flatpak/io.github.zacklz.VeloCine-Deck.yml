@@ -94,7 +94,6 @@ modules:
       - -Dlibmpv=true
       - -Dcplayer=false
       - -Dbuild-date=false
-      - -Ddrm=enabled
       - -Dx11=enabled
       - -Dvaapi-drm=enabled
       - -Dvaapi-x11=enabled
