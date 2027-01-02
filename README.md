@@ -30,11 +30,22 @@
 
 ## 安装
 
+### 方式一：AppImage（GitHub Releases）
+
 1. 从 [Releases](https://github.com/zacklz/VeloCine-Deck/releases) 下载最新 `.AppImage`。
 2. 桌面模式下赋予执行权限（右键属性勾选「允许作为程序执行」，或运行 `chmod +x VeloCine-Deck*.AppImage`）。
 3. 在 Steam 左下角「添加游戏 → 添加非 Steam 游戏」选中该文件。
 4. 控制器模板选 **`Gamepad`**（标准手柄模板；无触控板掌机推荐此项，如需模拟鼠标可改为摇杆鼠标模板）。
 5. 切回游戏模式启动。
+
+### 方式二：Flatpak（SteamOS Discover / 本地包）
+
+也可从 [Releases](https://github.com/zacklz/VeloCine-Deck/releases) 下载 `VeloCine-Deck.flatpak` 在 SteamOS 桌面模式一键安装（或在 Flathub 审核通过后直接通过 Discover 商店搜索安装）：
+
+```bash
+flatpak install --user VeloCine-Deck.flatpak
+flatpak run io.github.zacklz.VeloCine-Deck
+```
 
 > 若部分驱动或 Gamescope 下黑屏，可在 Steam 启动选项里加：
 > `WEBKIT_DISABLE_DMABUF_RENDERER=1 %command%`
