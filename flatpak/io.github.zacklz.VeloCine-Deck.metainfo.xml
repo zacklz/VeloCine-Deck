@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright 2026-2027 zacklz -->
 <component type="desktop-application">
-  <id>io.github.zacklz.VeloCineDeck</id>
+  <id>io.github.zacklz.VeloCine-Deck</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
@@ -37,7 +37,7 @@
     </ul>
   </description>
 
-  <launchable type="desktop-id">io.github.zacklz.VeloCineDeck.desktop</launchable>
+  <launchable type="desktop-id">io.github.zacklz.VeloCine-Deck.desktop</launchable>
 
   <branding>
     <color type="primary" scheme_preference="light">#0ea5e9</color>

@@ -75,13 +75,13 @@ jobs:
       - name: Lint AppStream metainfo
         run: |
           flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
-            appstream flatpak/io.github.zacklz.VeloCineDeck.metainfo.xml
+            appstream flatpak/io.github.zacklz.VeloCine-Deck.metainfo.xml
 
       - name: Cache flatpak-builder build stages
         uses: actions/cache@v4
         with:
           path: .flatpak-builder/cache
-          key: flatpak-builder-gnome51-${{ hashFiles('flatpak/io.github.zacklz.VeloCineDeck.yml') }}
+          key: flatpak-builder-gnome51-${{ hashFiles('flatpak/io.github.zacklz.VeloCine-Deck.yml') }}
           restore-keys: |
             flatpak-builder-gnome51-
 
@@ -93,8 +93,9 @@ jobs:
             --force-clean \
             --sandbox \
             --repo=repo \
+            --mirror-screenshots-url=https://dl.flathub.org/media/ \
             builddir \
-            flatpak/io.github.zacklz.VeloCineDeck.yml
+            flatpak/io.github.zacklz.VeloCine-Deck.yml
 
       - name: Lint built Flatpak repo
         run: |
@@ -102,7 +103,7 @@ jobs:
 
       - name: Export single-file Flatpak bundle
         run: |
-          flatpak build-bundle repo VeloCine-Deck.flatpak io.github.zacklz.VeloCineDeck
+          flatpak build-bundle repo VeloCine-Deck.flatpak io.github.zacklz.VeloCine-Deck
           sha256sum VeloCine-Deck.flatpak > VeloCine-Deck.flatpak.sha256
           ls -lh VeloCine-Deck.flatpak
           cat VeloCine-Deck.flatpak.sha256
