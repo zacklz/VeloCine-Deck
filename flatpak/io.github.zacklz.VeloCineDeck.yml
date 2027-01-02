@@ -124,7 +124,8 @@ modules:
       - install -Dm644 LICENSE /app/share/licenses/io.github.zacklz.VeloCineDeck/LICENSE
       - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.zacklz.VeloCineDeck/THIRD_PARTY_NOTICES.md
     sources:
-      - type: dir
-        path: ..
+      - type: git
+        url: https://github.com/zacklz/VeloCine-Deck.git
+        branch: main
       - cargo-sources.json
       - node-sources.json
