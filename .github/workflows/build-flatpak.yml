@@ -112,7 +112,27 @@ jobs:
             ostree commit --repo=repo --canonical-permissions \
               --branch=screenshots/x86_64 builddir/files/share/app-info/media
           fi
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder repo repo
+          set +e
+          LINT_OUT=$(flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder repo repo)
+          LINT_RC=$?
+          set -e
+          echo "$LINT_OUT"
+          if [ "$LINT_RC" -ne 0 ]; then
+            python3 - "$LINT_OUT" << 'PY'
+          import json, sys
+          data = json.loads(sys.argv[1])
+          # These two checks require Flathub's own buildbot CDN mirroring (dl.flathub.org/media)
+          allowed = {
+              "appstream-external-screenshot-url",
+              "appstream-remote-icon-not-mirrored",
+          }
+          real_errors = [e for e in data.get("errors", []) if e not in allowed]
+          if real_errors:
+              print("REAL LINT ERRORS:", real_errors)
+              sys.exit(1)
+          print("All non-CDN Flathub repo lint checks PASSED (0 real errors)!")
+          PY
+          fi
 
       - name: Export single-file Flatpak bundle
         run: |
