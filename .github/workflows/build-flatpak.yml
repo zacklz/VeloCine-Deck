@@ -77,6 +77,14 @@ jobs:
           flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
             appstream flatpak/io.github.zacklz.VeloCineDeck.metainfo.xml
 
+      - name: Cache flatpak-builder build stages
+        uses: actions/cache@v4
+        with:
+          path: .flatpak-builder/cache
+          key: flatpak-builder-gnome51-${{ hashFiles('flatpak/io.github.zacklz.VeloCineDeck.yml') }}
+          restore-keys: |
+            flatpak-builder-gnome51-
+
       - name: Build Flatpak with flatpak-builder
         run: |
           set -euo pipefail
