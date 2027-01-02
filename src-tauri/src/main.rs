@@ -6,18 +6,27 @@ fn main() {
         // libmpv strictly requires LC_NUMERIC=C; GTK init otherwise sets user locale and mpv_create() returns NULL.
         std::env::set_var("LC_NUMERIC", "C");
 
-        // Steam Game Mode may launch without DISPLAY set; fall back to :0 so GTK/X11 connects.
+        let in_flatpak = std::env::var_os("FLATPAK_ID").is_some();
+        let has_wayland = std::env::var("WAYLAND_DISPLAY")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
         let has_display = std::env::var("DISPLAY")
             .map(|v| !v.trim().is_empty())
             .unwrap_or(false);
-        if !has_display {
+
+        // Steam Game Mode may launch without DISPLAY or WAYLAND_DISPLAY set; fall back to :0 so GTK/X11 connects.
+        if !has_display && !has_wayland {
             std::env::set_var("DISPLAY", ":0");
         }
 
-        // Prefer X11/XWayland backend so libmpv can cleanly embed via X11 wid
-        // underneath the transparent WebKitGTK overlay on SteamOS / Gamescope.
+        // In Flatpak on a Wayland session (where fallback-x11 hides DISPLAY), let GTK use Wayland;
+        // otherwise prefer X11/XWayland for SteamOS / Gamescope transparency compatibility.
         if std::env::var_os("GDK_BACKEND").is_none() {
-            std::env::set_var("GDK_BACKEND", "x11");
+            if in_flatpak && has_wayland && !has_display {
+                std::env::set_var("GDK_BACKEND", "wayland");
+            } else if has_display || !has_wayland {
+                std::env::set_var("GDK_BACKEND", "x11");
+            }
         }
 
         // Ensure XDG_RUNTIME_DIR is set when launched from minimal Steam/SSH environments.
@@ -30,13 +39,17 @@ fn main() {
         }
 
         // Allow overriding WebKitGTK DMA-BUF renderer via env; SteamOS/Gamescope needs DMA-BUF enabled (0)
-        // so transparent WebView alpha cleanly punches through to the embedded libmpv X11 surface.
+        // so transparent WebView alpha cleanly punches through to the embedded libmpv surface.
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "0");
         }
 
         // Point bundled libva inside the AppImage to SteamOS/Arch system DRI drivers for AMD/Intel VA-API hwdec.
-        if std::env::var_os("LIBVA_DRIVERS_PATH").is_none() && std::path::Path::new("/usr/lib/dri").is_dir() {
+        // Skip inside Flatpak, where org.freedesktop.Platform.GL.default configures Mesa DRI drivers automatically.
+        if !in_flatpak
+            && std::env::var_os("LIBVA_DRIVERS_PATH").is_none()
+            && std::path::Path::new("/usr/lib/dri").is_dir()
+        {
             std::env::set_var("LIBVA_DRIVERS_PATH", "/usr/lib/dri");
         }
     }

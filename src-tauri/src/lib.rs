@@ -140,8 +140,7 @@ unsafe fn gl_clear_black() {
 
 #[cfg(target_os = "linux")]
 fn append_gl_log(line: &str) {
-    if let Ok(home) = std::env::var("HOME") {
-        let dir = format!("{home}/.cache/velocine-deck");
+    if let Some(dir) = cache_dir_path() {
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
@@ -202,8 +201,7 @@ impl MpvHandle {
             return Err("mpv_create() returned null (check LC_NUMERIC=C)".into());
         }
         let handle = Self(ctx);
-        if let Ok(home) = std::env::var("HOME") {
-            let log_dir = format!("{home}/.cache/velocine-deck");
+        if let Some(log_dir) = cache_dir_path() {
             let _ = std::fs::create_dir_all(&log_dir);
             let _ = handle.set_prop("log-file", &format!("{log_dir}/mpv.log"));
             let _ = handle.set_prop("msg-level", "all=info,cplayer=v,vo=v,hwdec=v,ffmpeg=warn");
@@ -1020,6 +1018,12 @@ fn redact_secrets(input: &str) -> String {
 }
 
 fn cache_dir_path() -> Option<String> {
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return Some(format!("{trimmed}/velocine-deck"));
+        }
+    }
     std::env::var("HOME")
         .ok()
         .map(|h| format!("{h}/.cache/velocine-deck"))

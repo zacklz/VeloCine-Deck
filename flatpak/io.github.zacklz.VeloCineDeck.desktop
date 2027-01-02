@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=VeloCine Deck
+GenericName=Emby Media Player
+GenericName[zh_CN]=Emby 媒体播放器
+Comment=Standalone Emby client for SteamOS and Linux gaming handhelds
+Comment[zh_CN]=适用于 SteamOS 与 Linux 掌机的独立 Emby 客户端
+Exec=velocine-deck
+Icon=io.github.zacklz.VeloCineDeck
+Terminal=false
+Categories=AudioVideo;Video;Player;TV;
+Keywords=Emby;Media;Player;Video;SteamOS;Handheld;Gamepad;MPV;
+StartupWMClass=velocine-deck
+StartupNotify=true

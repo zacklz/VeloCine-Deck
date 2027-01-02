@@ -1,0 +1,127 @@
+app-id: io.github.zacklz.VeloCineDeck
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: velocine-deck
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --device=input
+  - --share=network
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0:ro
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --env=LC_NUMERIC=C
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/doc
+  - /share/man
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: ffmpeg
+    cleanup:
+      - /share/ffmpeg/examples
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --enable-gnutls
+      - --enable-gpl
+      - --disable-doc
+      - --disable-programs
+      - --disable-encoders
+      - --enable-libdav1d
+      - --enable-vaapi
+      - --enable-vulkan
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        sha256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+
+  - name: libass
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  - name: uchardet
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_STATIC=OFF
+      - -DBUILD_BINARY=OFF
+      - -DBUILD_TESTING=OFF
+    cleanup:
+      - /lib/cmake
+    sources:
+      - type: archive
+        url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+        sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+      - -Dvulkan=enabled
+    sources:
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: libmpv
+    buildsystem: meson
+    cleanup:
+      - /share/applications
+      - /share/bash-completion
+      - /share/icons
+      - /share/zsh
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dbuild-date=false
+      - -Dalsa=disabled
+      - -Dlua=disabled
+      - -Djavascript=disabled
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+  - name: velocine-deck
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+      env:
+        CARGO_HOME: /run/build/velocine-deck/cargo
+        RUSTFLAGS: -L /app/lib
+        npm_config_offline: 'true'
+        npm_config_nodedir: /usr/lib/sdk/node22
+    build-commands:
+      - npm --prefix web ci --offline --cache "$PWD/flatpak-node/npm-cache" --no-audit --no-fund
+      - npm --prefix web run build
+      - cargo --offline build --release --manifest-path src-tauri/Cargo.toml
+      - install -Dm755 src-tauri/target/release/velocine-deck /app/bin/velocine-deck
+      - install -Dm644 flatpak/io.github.zacklz.VeloCineDeck.desktop /app/share/applications/io.github.zacklz.VeloCineDeck.desktop
+      - install -Dm644 flatpak/io.github.zacklz.VeloCineDeck.metainfo.xml /app/share/metainfo/io.github.zacklz.VeloCineDeck.metainfo.xml
+      - install -Dm644 flatpak/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.zacklz.VeloCineDeck.png
+      - install -Dm644 flatpak/icons/256x256.png /app/share/icons/hicolor/256x256/apps/io.github.zacklz.VeloCineDeck.png
+      - install -Dm644 flatpak/icons/512x512.png /app/share/icons/hicolor/512x512/apps/io.github.zacklz.VeloCineDeck.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.zacklz.VeloCineDeck/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.zacklz.VeloCineDeck/THIRD_PARTY_NOTICES.md
+    sources:
+      - type: dir
+        path: ..
+      - cargo-sources.json
+      - node-sources.json
